@@ -1,0 +1,62 @@
+# Technical and Gameplay Decision Register
+
+Authoritative order: the four numbered design documents, then the decisions below. Consultant drafts in `docs/archive/` are supplementary creative context only.
+
+Status key: **Approved** (by Jaysen and Sam), **Implemented** (approved and built), **Assumption** (Claude's working choice, open to review), **Pending** (awaiting input).
+
+## Architecture
+
+| ID | Decision | Status | Notes |
+|---|---|---|---|
+| D-001 | TypeScript + Vite + HTML5 Canvas 2D, HTML/CSS overlays | Implemented | No game engine, no physics library. |
+| D-002 | Vitest for automated tests | Implemented | Simulation code has no DOM dependency, so tests run in Node. |
+| D-003 | lil-gui for live tuning | Implemented | Only runtime dependency. |
+| D-004 | Command-based input (`PlayerCommand { move, aim, shoot }`) | Implemented | Modes filter commands (shootout freezes input between attempts). |
+| D-005 | Fixed 120 Hz simulation, render interpolation, 0.25 s catch-up cap | Implemented | `src/core/loop.ts`. |
+| D-006 | Event-driven presentation | Implemented | `SimEvent` (physics) and `ModeEvent` (rules). Renderer, scoreboard, and Ghost Mouse only listen. |
+| D-007 | Centralized tuning with metadata | Implemented | `src/config/tuning.ts` drives slider ranges, labels, import validation, and storage. |
+| D-008 | Procedurally drawn placeholder mice | Implemented | `src/rendering/mouseSprite.ts`. Replaceable by the creative asset workstream. |
+| D-009 | World units independent of pixels | Implemented | Rink 600 x 1400 u (vertical), corner radius 150 u. |
+| D-010 | Boards use exact rounded-rectangle containment | Implemented | Nothing can tunnel through the boards. |
+| D-011 | Puck substeps (max half a puck radius per substep) | Implemented | Posts, net, goalie, and goal line are checked every substep. |
+| D-012 | Animation and effects live in the renderer only | Implemented | Skate marks, ice spray, squash, confetti never affect gameplay. |
+| D-013 | Cheese-scent trail is renderer-only | Implemented | |
+| D-014 | Three coordinate spaces: world, camera, screen | Implemented | `src/rendering/camera.ts`. Physics never sees camera values (tested). |
+| D-015 | Cursor converted to world space each simulation step using the transform of the frame on screen | Implemented | Aim stays under a still cursor while the camera glides (tested). |
+| D-016 | Camera smoothing is exponential and frame-rate independent | Implemented | Same feel at 60 and 120 Hz (tested). |
+| D-017 | Background cached once at 2 device pixels per world unit | Implemented | Slight softness if zoomed in past about 1.4x on Retina. |
+| D-018 | Net and posts are capsule colliders; an invisible goal-mouth barrier blocks skaters and carried pucks | Implemented | `src/physics/colliders.ts`. |
+| D-019 | A carried puck is swept from the skater's center to the stick blade, colliding on the way | Implemented | Stops pokes through the net and carrying the puck over the goal line. |
+| D-020 | Goalie is kinematic (not pushed by skaters) and deterministic | Implemented | Imperfection comes from reaction delay, speed limits, and smoothed tracking, not randomness. |
+| D-021 | Game modes are thin rule layers over one shared simulation | Implemented | `src/modes/`. |
+| D-022 | Tuning persists in browser local storage (`mouse-hockey.tuning.v1`) | Implemented | Approved at Checkpoint 2. Saves merge onto current defaults, so new settings appear automatically. |
+| D-023 | Known Git limitation: commits from Claude's environment leave lock files it cannot delete | Documented | Claude does not run git writes; commit commands are provided in each report. |
+
+## Gameplay
+
+| ID | Decision | Status | Notes |
+|---|---|---|---|
+| G-001 | Goalie knocks a carried puck loose on contact; goalie and net are solid | Implemented | Knocked-loose skater gets the post-release cooldown. |
+| G-002 | Two modes: Free Practice and Structured Shootout | Implemented | |
+| G-003 | Checkpoint 1 stop after Step 3 | Done | |
+| G-004 | Shot direction aims at the cursor; momentum inheritance adds skater velocity | Implemented | Playtested value 0.55. The aim line shows the true release direction including inheritance. |
+| G-005 | Stick swings toward the cursor at a limited speed | Implemented | Playtested 4 rad/s. |
+| G-006 | Skating: carve within 90 degrees, hockey stop beyond | Implemented | |
+| G-007 | Pickup uses center-to-center distance | Assumption | |
+| G-008 | Clicks are not buffered | Assumption | |
+| G-009 | Skater board bounce | Implemented | Playtested value 1.0 (fully elastic). Net and goalie contact stay soft (0.2). |
+| G-010 | Player team Beach House Mice; goalie team Rugged Rival Mice | Approved | |
+| G-011 | Mode, reset, and difficulty are on-screen controls, not new keys | Assumption | |
+| G-012 | Playtested v1 is the default; original defaults kept as a named configuration | Approved | |
+| G-013 | Goal is 84 u wide (about 3 mice), wider than true scale | Assumption | Mice are proportionally larger than human players; a true-scale net (42 u) was barely wider than the goalie. |
+| G-014 | Goal counts when the whole puck crosses the line between the posts; once scored, the net holds the puck | Implemented | |
+| G-015 | Goalie zone: base along the goal line (half width 50 u), apex 85 u out | Assumption | Tunable. Posts are 42 u from center. |
+| G-016 | Goalie intents: intercept fast shots at the net, cover slow pucks near the crease, otherwise cut the angle | Implemented | |
+| G-017 | Difficulty presets set speed, acceleration, reaction delay, tracking sensitivity, and angle challenge | Implemented | Measured scoring on standing corner shots: Easy 60%, Normal 40%, Hard 27%. Shots straight at the goalie: 0%. |
+| G-018 | Shootout attempt ends on goal, goalie cover (save), miss (a shot comes back out past center ice), or time | Assumption | "Miss" rule is new; see the report. |
+| G-019 | Attempt duration default 10 s | Pending | Tunable; to be set through playtesting as requested. |
+| G-020 | Shootout freezes input for 0.9 s at the start of each attempt | Assumption | |
+| G-021 | Free Practice: a goal returns only the puck to center ice; a covered puck is swept back out by the goalie | Assumption | Keeps practice flowing without a manual reset. |
+| G-022 | Vertical rink, attack toward the top; one goal at the top end only | Implemented | |
+| G-023 | Camera shows 700 u top to bottom (half the rink), shifted 120 u toward the attacking end | Implemented | Tunable. |
+| G-024 | Ghost Mouse appears as a corner portrait with speech bubble, plus a floating figure by the boards | Implemented | Presentation only; never interferes. Lines in `src/content/ghostMouseLines.ts`. |

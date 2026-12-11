@@ -8,11 +8,40 @@
   <body>
     <canvas id="game" aria-label="Mouse Hockey rink"></canvas>
 
-    <header id="hud">
+    <section id="scoreboard" aria-label="Scoreboard">
       <h1>Mouse Hockey</h1>
-      <p class="milestone">Round 1, Checkpoint 1: skating and shooting</p>
-      <p class="controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> skate &middot; mouse aim &middot; left click shoot</p>
-    </header>
+      <div class="sb-teams"><span id="sb-home"></span> <em>vs</em> <span id="sb-away"></span></div>
+      <div class="sb-main">
+        <div class="sb-mode">
+          <span id="sb-title"></span>
+          <strong id="sb-headline"></strong>
+        </div>
+        <div id="sb-timer"></div>
+      </div>
+      <div id="sb-stats"></div>
+      <div id="sb-status"></div>
+      <div class="sb-controls">
+        <button id="btn-practice" type="button">Free Practice</button>
+        <button id="btn-shootout" type="button">Shootout</button>
+        <label>Goalie
+          <select id="sel-difficulty">
+            <option value="easy">Easy</option>
+            <option value="normal">Normal</option>
+            <option value="hard">Hard</option>
+            <option value="custom" disabled>Custom</option>
+          </select>
+        </label>
+        <button id="btn-reset" type="button">Reset</button>
+      </div>
+      <p class="controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> skate &middot; mouse aim &middot; click shoot</p>
+    </section>
+
+    <div id="banner" aria-live="polite"></div>
+
+    <aside id="referee" aria-live="polite">
+      <canvas id="ref-portrait" aria-label="Ghost Mouse referee"></canvas>
+      <div id="ref-bubble"></div>
+    </aside>
 
     <dialog id="config-dialog">
       <form method="dialog">

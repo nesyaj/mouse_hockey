@@ -1,0 +1,512 @@
+import { goalieZone } from '../ai/goalie';
+import type { GameEvent } from '../core/events';
+import type { GameState } from '../core/state';
+import { PLAYER_ID } from '../core/state';
+import { distance, normalizeOrZero, type Vec2 } from '../core/vec2';
+import { releaseVelocity, shotDirection } from '../physics/possession';
+import { stickPoint } from '../physics/skating';
+import { drawBackground } from './background';
+import { createCamera, screenToWorld, snapCamera, updateCamera, viewTransform, type Camera, type ViewTransform } from './camera';
+import { Particles, SkateMarks } from './effects';
+import { createMouseAnim, drawGhostMouse, drawMouse, TEAM_LOOKS, updateMouseAnim, type GhostMood, type MouseAnim } from './mouseSprite';
+import { PuckTrail } from './puckTrail';
+import { cameraBounds } from './view';
+
+/** Resolution of the cached background, in device pixels per world unit. */
+const BG_CACHE_SCALE = 2;
+const GOAL_LAMP_SECONDS = 1.6;
+
+interface AnimExtra {
+  anim: MouseAnim;
+  lastVel: Vec2;
+  squash: number;
+}
+
+/**
+ * Draws the current simulation state through the camera. Reads state, never changes gameplay.
+ * Positions are interpolated between the last two simulation steps using `alpha`.
+ */
+export class Renderer {
+  private ctx: CanvasRenderingContext2D;
+  private background: HTMLCanvasElement | null = null;
+  private anims = new Map<string, AnimExtra>();
+  private trail = new PuckTrail();
+  private particles = new Particles();
+  private marks = new SkateMarks();
+  private rings: { pos: Vec2; t: number; color: string; size: number }[] = [];
+  private goalLampAt = -Infinity;
+  private fps = 0;
+  private clock = 0;
+  readonly camera: Camera = createCamera({ x: 0, y: 0 });
+  private cameraReady = false;
+  /** The transform used for the most recently drawn frame. Input converts the cursor with this. */
+  view: ViewTransform = { scale: 1, offsetX: 0, offsetY: 0 };
+  debug = false;
+  refMood: GhostMood = 'neutral';
+
+  constructor(private canvas: HTMLCanvasElement) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D is not supported in this browser.');
+    this.ctx = ctx;
+  }
+
+  private cssSize(): { w: number; h: number } {
+    return { w: this.canvas.clientWidth, h: this.canvas.clientHeight };
+  }
+
+  /** Match the canvas backing store to its CSS size and the screen's pixel density. */
+  resize(state: GameState): void {
+    const dpr = window.devicePixelRatio || 1;
+    const { w, h } = this.cssSize();
+    if (this.canvas.width !== Math.round(w * dpr) || this.canvas.height !== Math.round(h * dpr)) {
+      this.canvas.width = Math.round(w * dpr);
+      this.canvas.height = Math.round(h * dpr);
+    }
+    if (!this.background) this.background = this.renderBackground(state);
+  }
+
+  /** Render the static scene once, at a fixed resolution, covering everything the camera may show. */
+  private renderBackground(state: GameState): HTMLCanvasElement {
+    const b = cameraBounds(state.rink);
+    const bg = document.createElement('canvas');
+    bg.width = Math.ceil((b.maxX - b.minX) * BG_CACHE_SCALE);
+    bg.height = Math.ceil((b.maxY - b.minY) * BG_CACHE_SCALE);
+    const c = bg.getContext('2d')!;
+    c.setTransform(BG_CACHE_SCALE, 0, 0, BG_CACHE_SCALE, -b.minX * BG_CACHE_SCALE, -b.minY * BG_CACHE_SCALE);
+    drawBackground(c, state.rink, b);
+    return bg;
+  }
+
+  /** Move the camera toward the player. Called once per rendered frame, after simulation steps. */
+  updateCamera(state: GameState, alpha: number, frameDt: number): void {
+    const player = state.skaters.find((s) => s.id === PLAYER_ID);
+    if (!player) return;
+    const { w, h } = this.cssSize();
+    const pos = lerp(player.prevPos, player.pos, alpha);
+    const bounds = cameraBounds(state.rink);
+    if (!this.cameraReady) {
+      snapCamera(this.camera, pos, state.tuning.camera, w, h, bounds);
+      this.cameraReady = true;
+    } else {
+      updateCamera(this.camera, pos, player.vel, state.tuning.camera, w, h, bounds, frameDt);
+    }
+    this.view = viewTransform(this.camera, state.tuning.camera.viewHeight, w, h);
+  }
+
+  /** Jump the camera to the player on the next frame (after resets). */
+  snapCameraNextFrame(): void {
+    this.cameraReady = false;
+  }
+
+  handleEvents(events: GameEvent[], time: number): void {
+    for (const e of events) {
+      switch (e.type) {
+        case 'release':
+          this.rings.push({ pos: e.pos, t: time, color: '255,255,255', size: 16 });
+          break;
+        case 'post':
+          this.rings.push({ pos: e.pos, t: time, color: '255,235,120', size: 26 });
+          this.particles.puff(e.pos, 8);
+          break;
+        case 'save':
+          this.particles.puff(e.pos, 18);
+          this.rings.push({ pos: e.pos, t: time, color: '200,230,255', size: 22 });
+          break;
+        case 'knockLoose':
+          this.particles.puff(e.pos, 10);
+          break;
+        case 'goal':
+          this.goalLampAt = this.clock;
+          this.particles.confetti(e.pos);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  /** Forget cosmetic history (used after a reset so trails and marks do not jump). */
+  clearEffects(): void {
+    this.trail.clear();
+    this.particles.clear();
+    this.marks.clear();
+    this.rings = [];
+  }
+
+  render(state: GameState, alpha: number, pointerCss: Vec2 | null, frameDt: number): void {
+    const { ctx } = this;
+    const dpr = window.devicePixelRatio || 1;
+    this.clock += frameDt;
+    this.fps += ((frameDt > 0 ? 1 / frameDt : 0) - this.fps) * 0.05;
+    this.particles.update(frameDt);
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#b98a55'; // counter color beyond the cached area (very wide windows)
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+
+    const v = this.view;
+    ctx.setTransform(dpr * v.scale, 0, 0, dpr * v.scale, dpr * v.offsetX, dpr * v.offsetY);
+
+    if (this.background) {
+      const b = cameraBounds(state.rink);
+      ctx.drawImage(this.background, b.minX, b.minY, b.maxX - b.minX, b.maxY - b.minY);
+    }
+
+    const { puck, tuning, goalie, goal } = state;
+    const time = state.time;
+
+    this.drawGoalLamp(state);
+    this.marks.draw(ctx, time);
+
+    const puckPos = lerp(puck.prevPos, puck.pos, alpha);
+    const puckSpeed = Math.hypot(puck.vel.x, puck.vel.y);
+    const loose = puck.carrierId === null && !puck.covered;
+    this.trail.record(puckPos, loose ? puckSpeed : 0, time, tuning.visuals.trailMinSpeed);
+    this.trail.draw(ctx, time, tuning.visuals.trailDuration, tuning.shooting.shotSpeed);
+
+    this.rings = this.rings.filter((r) => time - r.t < 0.25);
+    for (const r of this.rings) {
+      const k = (time - r.t) / 0.25;
+      ctx.strokeStyle = `rgba(${r.color}, ${0.8 * (1 - k)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(r.pos.x, r.pos.y, 5 + k * r.size, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    const puckInNet = puckPos.y < goal.lineY;
+    if (puckInNet) drawPuck(ctx, puckPos, puck.radius);
+    drawNet(ctx, state);
+    if (puck.covered) drawPuck(ctx, puckPos, puck.radius);
+
+    // Goalie: faces the puck.
+    const gPos = lerp(goalie.prevPos, goalie.pos, alpha);
+    const gAnim = this.animFor(goalie.id, Math.PI / 2);
+    const faceAngle = Math.atan2(puckPos.y - gPos.y, puckPos.x - gPos.x);
+    updateMouseAnim(gAnim.anim, { x: 0, y: 0 }, faceAngle, tuning.goalie.speed, tuning.goalie.radius, frameDt);
+    gAnim.anim.stridePhase += Math.hypot(goalie.vel.x, goalie.vel.y) * frameDt * 0.15;
+    drawMouse(ctx, gPos.x, gPos.y, tuning.goalie.radius * 0.95, gAnim.anim, Math.min(1, Math.hypot(goalie.vel.x, goalie.vel.y) / 300), TEAM_LOOKS['rugged-rival'], 'goalie');
+
+    // Skaters: stick first (under the body), then the mouse.
+    for (const sk of state.skaters) {
+      const pos = lerp(sk.prevPos, sk.pos, alpha);
+      const ax = this.animFor(sk.id, sk.stickAngle);
+      const speed = Math.hypot(sk.vel.x, sk.vel.y);
+      updateMouseAnim(ax.anim, sk.vel, sk.stickAngle, tuning.skating.maxSpeed, sk.radius, frameDt);
+      this.updateSquashAndSpray(ax, sk.vel, pos, sk.radius, frameDt);
+      this.marks.record(sk.id, pos, ax.anim.bodyAngle, sk.radius * 0.8, time, speed);
+      const blade = stickPoint({ ...sk, pos }, tuning.possession.carryDistance - puck.radius * 0.6);
+      if (sk.id === PLAYER_ID) {
+        // Soft team-color ring so the player's mouse is easy to find at a glance.
+        ctx.fillStyle = 'rgba(63, 183, 166, 0.22)';
+        ctx.strokeStyle = 'rgba(63, 183, 166, 0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.ellipse(pos.x, pos.y + 2, sk.radius * 1.55, sk.radius * 1.35, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      drawStick(ctx, pos, blade, sk.stickAngle);
+      const look = TEAM_LOOKS[sk.team] ?? TEAM_LOOKS['beach-house'];
+      drawMouse(ctx, pos.x, pos.y, sk.radius, ax.anim, Math.min(1, speed / tuning.skating.maxSpeed), look, 'skater', ax.squash);
+    }
+
+    if (!puckInNet && !puck.covered) drawPuck(ctx, puckPos, puck.radius);
+    this.particles.draw(ctx);
+
+    // Ghost Mouse hovering by the boards near the goal line, watching closely.
+    drawGhostMouse(ctx, state.rink.width / 2 - 34, goal.lineY + 95, 46, this.refMood, this.clock);
+
+    // Aim indicator and crosshair
+    const player = state.skaters.find((p) => p.id === PLAYER_ID);
+    const aim = pointerCss ? screenToWorld(v, pointerCss.x, pointerCss.y) : null;
+    if (player && aim) {
+      const hasPuck = puck.carrierId === player.id;
+      if (hasPuck) {
+        // Show where the puck will really go, including inherited skater momentum.
+        const aimed = { ...player, aim };
+        const rv = releaseVelocity(shotDirection({ ...puck, pos: puckPos }, aimed), tuning.shooting.shotSpeed, player.vel, tuning.shooting.momentumInheritance);
+        drawAimIndicator(ctx, puckPos, rv, true, tuning.shooting.shotSpeed);
+      } else {
+        const origin = lerp(player.prevPos, player.pos, alpha);
+        drawAimIndicator(ctx, origin, { x: aim.x - origin.x, y: aim.y - origin.y }, false, tuning.shooting.shotSpeed);
+      }
+      drawCrosshair(ctx, aim, hasPuck, v.scale);
+    }
+
+    if (this.debug) this.drawDebug(state, puckPos);
+  }
+
+  private animFor(id: string, angle: number): AnimExtra {
+    let a = this.anims.get(id);
+    if (!a) {
+      a = { anim: createMouseAnim(angle), lastVel: { x: 0, y: 0 }, squash: 0 };
+      this.anims.set(id, a);
+    }
+    return a;
+  }
+
+  /** Squash on hard pushes or stops, and spray ice on a hard stop. Purely cosmetic. */
+  private updateSquashAndSpray(a: AnimExtra, vel: Vec2, pos: Vec2, r: number, dt: number): void {
+    if (dt <= 0) return;
+    const ax = (vel.x - a.lastVel.x) / dt;
+    const ay = (vel.y - a.lastVel.y) / dt;
+    const accel = Math.hypot(ax, ay);
+    const speed = Math.hypot(vel.x, vel.y);
+    const decelerating = ax * vel.x + ay * vel.y < 0;
+    a.squash += (Math.min(1, accel / 2500) - a.squash) * Math.min(1, dt * 10);
+    if (decelerating && accel > 1300 && speed > 90) {
+      const dir = normalizeOrZero(vel);
+      this.particles.spray({ x: pos.x + dir.x * r * 0.6, y: pos.y + dir.y * r * 0.6 }, dir, 2);
+    }
+    a.lastVel = { ...vel };
+  }
+
+  private drawGoalLamp(state: GameState): void {
+    const since = this.clock - this.goalLampAt;
+    if (since > GOAL_LAMP_SECONDS) return;
+    const { ctx } = this;
+    const pulse = 0.5 + 0.5 * Math.sin(since * 18);
+    const fade = 1 - since / GOAL_LAMP_SECONDS;
+    const c = { x: 0, y: state.goal.backY - 10 };
+    const g = ctx.createRadialGradient(c.x, c.y, 5, c.x, c.y, 220);
+    g.addColorStop(0, `rgba(255, 60, 40, ${0.55 * fade * (0.6 + 0.4 * pulse)})`);
+    g.addColorStop(1, 'rgba(255, 60, 40, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(c.x - 230, c.y - 230, 460, 460);
+  }
+
+  private drawDebug(state: GameState, puckPos: Vec2): void {
+    const { ctx } = this;
+    const { tuning, puck, goalie, goal } = state;
+    ctx.save();
+    ctx.lineWidth = 1;
+    for (const sk of state.skaters) {
+      ctx.strokeStyle = 'rgba(255, 0, 120, 0.8)';
+      ctx.beginPath();
+      ctx.arc(sk.pos.x, sk.pos.y, sk.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = sk.pickupCooldown > 0 ? 'rgba(255, 80, 0, 0.8)' : 'rgba(0, 160, 80, 0.8)';
+      ctx.beginPath();
+      ctx.arc(sk.pos.x, sk.pos.y, tuning.possession.pickupRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      drawVector(ctx, sk.pos, sk.vel, 0.25, 'rgba(0, 90, 255, 0.9)');
+    }
+    // Goal colliders
+    ctx.strokeStyle = 'rgba(255, 0, 120, 0.8)';
+    for (const c of goal.colliders) {
+      ctx.lineWidth = Math.max(1, c.radius * 2);
+      ctx.globalAlpha = c.kind === 'mouth' ? 0.4 : 0.6;
+      ctx.beginPath();
+      ctx.moveTo(c.a.x, c.a.y);
+      ctx.lineTo(c.b.x + 0.01, c.b.y);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 1;
+    // Goalie zone, body, aim point
+    const z = goalieZone(goal, tuning.goalie);
+    ctx.strokeStyle = 'rgba(255, 140, 0, 0.9)';
+    ctx.fillStyle = 'rgba(255, 140, 0, 0.12)';
+    ctx.beginPath();
+    ctx.moveTo(z.a.x, z.a.y);
+    ctx.lineTo(z.b.x, z.b.y);
+    ctx.lineTo(z.c.x, z.c.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 0, 120, 0.8)';
+    ctx.beginPath();
+    ctx.arc(goalie.pos.x, goalie.pos.y, tuning.goalie.radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 140, 0, 0.9)';
+    ctx.beginPath();
+    ctx.arc(goalie.aimPoint.x, goalie.aimPoint.y, 3, 0, Math.PI * 2);
+    ctx.fill();
+    const seen = goalie.memory[Math.max(0, goalie.memory.length - 1 - Math.round(tuning.goalie.reactionDelay * 120))];
+    if (seen) {
+      ctx.strokeStyle = 'rgba(255, 140, 0, 0.9)';
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.arc(seen.pos.x, seen.pos.y, puck.radius + 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.strokeStyle = 'rgba(255, 0, 120, 0.8)';
+    ctx.beginPath();
+    ctx.arc(puck.pos.x, puck.pos.y, puck.radius, 0, Math.PI * 2);
+    ctx.stroke();
+    drawVector(ctx, puckPos, puck.vel, 0.12, 'rgba(220, 120, 0, 0.9)');
+    ctx.restore();
+
+    // Text panel in screen space (bottom-right)
+    const player = state.skaters[0];
+    const lines = [
+      `fps ${this.fps.toFixed(0)}  sim 120 Hz`,
+      `skater ${Math.hypot(player.vel.x, player.vel.y).toFixed(0)} u/s  at (${player.pos.x.toFixed(0)}, ${player.pos.y.toFixed(0)})`,
+      `puck ${Math.hypot(puck.vel.x, puck.vel.y).toFixed(0)} u/s  ${puck.carrierId ?? (puck.covered ? 'covered' : puck.scored ? 'scored' : 'loose')}`,
+      `pickup cooldown ${player.pickupCooldown.toFixed(2)} s  dist ${distance(player.pos, puck.pos).toFixed(0)} u`,
+      `goalie ${goalie.intent}  ${Math.hypot(goalie.vel.x, goalie.vel.y).toFixed(0)} u/s  cover ${goalie.coverTimer.toFixed(2)} s`,
+      `camera (${this.camera.center.x.toFixed(0)}, ${this.camera.center.y.toFixed(0)})  ${this.view.scale.toFixed(2)} px/u`,
+    ];
+    const dpr = window.devicePixelRatio || 1;
+    const { w, h } = this.cssSize();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.font = '12px ui-monospace, Menlo, monospace';
+    const boxW = 380;
+    const x = w - boxW - 10;
+    const y = h - lines.length * 15 - 14;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+    ctx.fillRect(x - 6, y - 14, boxW, lines.length * 15 + 10);
+    ctx.fillStyle = '#fff';
+    lines.forEach((l, i) => ctx.fillText(l, x, y + i * 15));
+  }
+}
+
+const lerp = (a: Vec2, b: Vec2, alpha: number): Vec2 => ({ x: a.x + (b.x - a.x) * alpha, y: a.y + (b.y - a.y) * alpha });
+
+/** Toothpick goal: red frame, white string mesh. Drawn live so a scored puck sits inside it. */
+function drawNet(ctx: CanvasRenderingContext2D, state: GameState): void {
+  const { goal, rink } = state;
+  const { leftX, rightX, lineY, backY } = goal;
+  ctx.save();
+  // Mesh
+  ctx.beginPath();
+  ctx.rect(leftX, backY, rightX - leftX, lineY - backY);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+  ctx.fill();
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+  ctx.lineWidth = 0.8;
+  for (let d = -80; d < 140; d += 7) {
+    ctx.beginPath();
+    ctx.moveTo(leftX + d, backY);
+    ctx.lineTo(leftX + d + 40, lineY);
+    ctx.moveTo(rightX - d, backY);
+    ctx.lineTo(rightX - d - 40, lineY);
+    ctx.stroke();
+  }
+  ctx.restore();
+  // Frame
+  ctx.strokeStyle = '#d23a2a';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = rink.goal.netThickness * 2;
+  ctx.beginPath();
+  ctx.moveTo(leftX, lineY);
+  ctx.lineTo(leftX, backY);
+  ctx.lineTo(rightX, backY);
+  ctx.lineTo(rightX, lineY);
+  ctx.stroke();
+  ctx.fillStyle = '#e04a36';
+  for (const x of [leftX, rightX]) {
+    ctx.beginPath();
+    ctx.arc(x, lineY, rink.goal.postRadius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+}
+
+function drawStick(ctx: CanvasRenderingContext2D, pos: Vec2, blade: Vec2, angle: number): void {
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#d8b878';
+  ctx.lineWidth = 2.6;
+  const start = { x: pos.x + Math.cos(angle) * 5, y: pos.y + Math.sin(angle) * 5 };
+  ctx.beginPath();
+  ctx.moveTo(start.x, start.y);
+  ctx.lineTo(blade.x, blade.y);
+  ctx.stroke();
+  ctx.strokeStyle = '#7a5a32';
+  ctx.lineWidth = 3.4;
+  const bladeDir = angle + Math.PI / 2;
+  ctx.beginPath();
+  ctx.moveTo(blade.x, blade.y);
+  ctx.lineTo(blade.x + Math.cos(bladeDir) * 6, blade.y + Math.sin(bladeDir) * 6);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawPuck(ctx: CanvasRenderingContext2D, pos: Vec2, r: number): void {
+  ctx.fillStyle = 'rgba(30, 50, 70, 0.25)';
+  ctx.beginPath();
+  ctx.arc(pos.x + 1.5, pos.y + 2, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#1b1b20';
+  ctx.beginPath();
+  ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#f2c14e';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+  ctx.beginPath();
+  ctx.arc(pos.x - r * 0.3, pos.y - r * 0.3, r * 0.35, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/**
+ * Dashed line from the puck along the direction it will travel. Bold with an arrowhead
+ * when you have the puck, faint (pointing at the cursor) when you do not.
+ */
+function drawAimIndicator(ctx: CanvasRenderingContext2D, origin: Vec2, direction: Vec2, hasPuck: boolean, shotSpeed: number): void {
+  const dir = normalizeOrZero(direction);
+  if (dir.x === 0 && dir.y === 0) return;
+  const len = hasPuck ? Math.min(Math.max(90, shotSpeed * 0.16), 300) : 60;
+  const end = { x: origin.x + dir.x * len, y: origin.y + dir.y * len };
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.setLineDash(hasPuck ? [10, 7] : [4, 6]);
+  ctx.strokeStyle = hasPuck ? 'rgba(40, 30, 20, 0.35)' : 'rgba(40, 30, 20, 0.15)';
+  ctx.lineWidth = hasPuck ? 5 : 3;
+  ctx.beginPath();
+  ctx.moveTo(origin.x, origin.y);
+  ctx.lineTo(end.x, end.y);
+  ctx.stroke();
+  ctx.strokeStyle = hasPuck ? 'rgba(255, 255, 255, 0.95)' : 'rgba(255, 255, 255, 0.5)';
+  ctx.lineWidth = hasPuck ? 2.5 : 1.5;
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (hasPuck) {
+    const a = Math.atan2(dir.y, dir.x);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+    ctx.strokeStyle = 'rgba(40, 30, 20, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(end.x + Math.cos(a) * 9, end.y + Math.sin(a) * 9);
+    ctx.lineTo(end.x + Math.cos(a + 2.5) * 9, end.y + Math.sin(a + 2.5) * 9);
+    ctx.lineTo(end.x + Math.cos(a - 2.5) * 9, end.y + Math.sin(a - 2.5) * 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Crosshair at the cursor. Sized in screen pixels so it stays the same size at any zoom. */
+function drawCrosshair(ctx: CanvasRenderingContext2D, p: Vec2, active: boolean, scale: number): void {
+  const k = 1 / scale;
+  ctx.save();
+  ctx.strokeStyle = active ? '#e8644a' : 'rgba(60, 40, 30, 0.8)';
+  ctx.lineWidth = 2 * k;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 8 * k, 0, Math.PI * 2);
+  for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    ctx.moveTo(p.x + dx * 4 * k, p.y + dy * 4 * k);
+    ctx.lineTo(p.x + dx * 13 * k, p.y + dy * 13 * k);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawVector(ctx: CanvasRenderingContext2D, from: Vec2, v: Vec2, k: number, color: string): void {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(from.x, from.y);
+  ctx.lineTo(from.x + v.x * k, from.y + v.y * k);
+  ctx.stroke();
+}

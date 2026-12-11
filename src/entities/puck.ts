@@ -1,0 +1,34 @@
+import { copy, vec, type Vec2 } from '../core/vec2';
+
+export interface Puck {
+  pos: Vec2;
+  prevPos: Vec2;
+  vel: Vec2;
+  radius: number;
+  /** Id of the skater carrying the puck, or null when loose. */
+  carrierId: string | null;
+  /** True once the puck has crossed the goal line; it stays dead until reset. */
+  scored: boolean;
+  /** True while the goalie has the puck covered; it cannot be picked up. */
+  covered: boolean;
+  /** Increments on each shot. Used so a single shot produces at most one save. */
+  shotId: number;
+  /** The shot id still "live" for save/goal accounting, or 0. */
+  liveShotId: number;
+}
+
+export const PUCK_RADIUS = 6;
+
+export function createPuck(pos: Vec2): Puck {
+  return {
+    pos: copy(pos),
+    prevPos: copy(pos),
+    vel: vec(),
+    radius: PUCK_RADIUS,
+    carrierId: null,
+    scored: false,
+    covered: false,
+    shotId: 0,
+    liveShotId: 0,
+  };
+}
