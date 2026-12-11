@@ -1,8 +1,10 @@
 import { SkaterAI } from '../ai/skater';
+import { TeamCoordinator } from '../ai/team';
+import { OPPONENT_DIFFICULTY } from '../config/tuning';
 import type { Controller, PlayerCommand } from '../core/commands';
-import type { ModeEvent, SimEvent } from '../core/events';
+import type { ModeEvent, ModeId, SimEvent } from '../core/events';
 import { goalieClearPuck } from '../core/simulation';
-import { AWAY_TEAM, HOME_TEAM, resetPositions, restartWithPossession, RIVAL_ID, setLayout, type GameState } from '../core/state';
+import { AWAY_TEAM, HOME_TEAM, resetPositions, restartWithPossession, RIVAL_ID, setLayout, TEAM2_IDS, type GameState } from '../core/state';
 import { distance } from '../core/vec2';
 import { TEAM_NAMES } from '../content/teams';
 import { pct, type GameMode, type HudModel } from './mode';
@@ -15,12 +17,23 @@ interface TeamStats {
   checks: number;
   blocks: number;
   possession: number;
+  /** Round 3 passing stats. */
+  passes: number;
+  completions: number;
+  interceptions: number;
 }
 
-const emptyTeam = (): TeamStats => ({ shots: 0, steals: 0, checks: 0, blocks: 0, possession: 0 });
+const emptyTeam = (): TeamStats => ({ shots: 0, steals: 0, checks: 0, blocks: 0, possession: 0, passes: 0, completions: 0, interceptions: 0 });
+
+export interface MatchOptions {
+  /** 'versus' = 1v1 (default), 'team2' = 2v2. */
+  layout?: 'versus' | 'team2';
+}
 
 /**
- * 1v1 match: the player (Beach House Mice, attacking up) against one AI skater
+ * Competitive match, shared by 1v1 and 2v2 (one rules engine, two layouts).
+ *
+ * 1v1: the player (Beach House Mice, attacking up) against one AI skater
  * (Rugged Rival Mice, attacking down), with a goalie in each net.
  *
  * Approved rules:
@@ -31,13 +44,19 @@ const emptyTeam = (): TeamStats => ({ shots: 0, steals: 0, checks: 0, blocks: 0,
  *  - A goalie who covers the puck holds it briefly, then clears it to the corner away from the
  *    nearest attacker. No faceoff system.
  *
+ * 2v2 (Round 3): two skaters and a goalie per team. Every skater has an AI controller; the one the
+ * human currently controls (`state.controlledId`) is skipped by the step runner. The friendly AI
+ * teammate plays at the Normal preset; Rival difficulty sets both rival skaters (approved Decision 3).
+ *
  * Like every mode, this is a thin rules layer. It never touches physics; the AI drives its skater
  * through the same command interface as the player.
  */
 export class Match implements GameMode {
-  readonly id = 'match' as const;
-  readonly layout = 'versus' as const;
-  readonly ai: SkaterAI;
+  readonly id: ModeId;
+  readonly layout: 'versus' | 'team2';
+  /** Every AI controller in this match, in roster order. */
+  readonly ais: SkaterAI[];
+  private readonly coordinators: TeamCoordinator[] = [];
   score = { home: 0, away: 0 };
   stats: Record<string, TeamStats> = { [HOME_TEAM]: emptyTeam(), [AWAY_TEAM]: emptyTeam() };
   phase: MatchPhase = 'ready';
@@ -51,16 +70,40 @@ export class Match implements GameMode {
   private pendingEnd = false;
   private worstDeficit: Record<string, number> = { [HOME_TEAM]: 0, [AWAY_TEAM]: 0 };
 
-  constructor(aiSeed = 7) {
-    this.ai = new SkaterAI(RIVAL_ID, aiSeed);
+  constructor(aiSeed = 7, opts: MatchOptions = {}) {
+    this.layout = opts.layout ?? 'versus';
+    this.id = this.layout === 'team2' ? 'team' : 'match';
+    if (this.layout === 'versus') {
+      this.ais = [new SkaterAI(RIVAL_ID, aiSeed)];
+    } else {
+      const home = new TeamCoordinator(HOME_TEAM);
+      const away = new TeamCoordinator(AWAY_TEAM);
+      this.coordinators.push(home, away);
+      const teammateSkill = (t: GameState['tuning']) => ({ ...t.ai, ...OPPONENT_DIFFICULTY.normal });
+      this.ais = [
+        ...TEAM2_IDS.home.map((id, i) => new SkaterAI(id, aiSeed + 101 + i, { team: home, skill: teammateSkill })),
+        ...TEAM2_IDS.away.map((id, i) => new SkaterAI(id, aiSeed + i * 37, { team: away })),
+      ];
+    }
+  }
+
+  /** The (first) rival AI. In 1v1 this is the only AI. */
+  get ai(): SkaterAI {
+    return this.ais.find((a) => a.skaterId === RIVAL_ID || a.skaterId.startsWith('away')) ?? this.ais[0];
   }
 
   controllers(): Controller[] {
-    return [this.ai];
+    return this.ais;
+  }
+
+  /** Debug overlay lines for every AI skater. */
+  debugLines(state: GameState): string[] {
+    void state;
+    return this.ais.flatMap((a) => a.debugLines());
   }
 
   start(state: GameState): ModeEvent[] {
-    setLayout(state, 'versus');
+    setLayout(state, this.layout);
     resetPositions(state);
     this.score = { home: 0, away: 0 };
     this.stats = { [HOME_TEAM]: emptyTeam(), [AWAY_TEAM]: emptyTeam() };
@@ -71,10 +114,13 @@ export class Match implements GameMode {
     this.clearTimer = null;
     this.pendingEnd = false;
     this.worstDeficit = { [HOME_TEAM]: 0, [AWAY_TEAM]: 0 };
-    this.ai.reset();
-    this.ai.reseed();
+    for (const a of this.ais) {
+      a.reset();
+      a.reseed();
+    }
+    for (const c of this.coordinators) c.reset();
     this.enterReady(state);
-    return [{ type: 'modeStart', mode: 'match' }, { type: 'positionsReset', full: true }];
+    return [{ type: 'modeStart', mode: this.id }, { type: 'positionsReset', full: true }];
   }
 
   private enterReady(state: GameState): void {
@@ -82,9 +128,10 @@ export class Match implements GameMode {
     this.phaseTime = state.tuning.match.readyPause;
   }
 
-  filterCommand(cmd: PlayerCommand): PlayerCommand {
+  filterCommand(cmd: PlayerCommand, skaterId?: string): PlayerCommand {
+    void skaterId; // the same rule applies to every skater, human or AI
     if (this.phase === 'live') return cmd;
-    return { move: { x: 0, y: 0 }, aim: cmd.aim, shoot: false, steal: false };
+    return { move: { x: 0, y: 0 }, aim: cmd.aim, shoot: false, steal: false, pass: false };
   }
 
   afterStep(state: GameState, events: SimEvent[], dt: number): ModeEvent[] {
@@ -110,7 +157,8 @@ export class Match implements GameMode {
       }
       const conceding = this.lastScorer === HOME_TEAM ? AWAY_TEAM : HOME_TEAM;
       restartWithPossession(state, conceding);
-      this.ai.reset();
+      for (const a of this.ais) a.reset();
+      for (const c of this.coordinators) c.reset();
       this.clearTimer = null;
       this.enterReady(state);
       out.push({ type: 'positionsReset', full: true });
@@ -191,7 +239,11 @@ export class Match implements GameMode {
   private tally(state: GameState, events: SimEvent[], dt: number): void {
     const teamOf = (id: string) => state.skaters.find((s) => s.id === id)?.team ?? HOME_TEAM;
     for (const e of events) {
-      if (e.type === 'release') this.stats[teamOf(e.skaterId)].shots++;
+      if (e.type === 'release') {
+        if (e.kind === 'pass') this.stats[teamOf(e.skaterId)].passes++;
+        else this.stats[teamOf(e.skaterId)].shots++;
+      } else if (e.type === 'passComplete') this.stats[teamOf(e.skaterId)].completions++;
+      else if (e.type === 'interception') this.stats[teamOf(e.skaterId)].interceptions++;
       else if (e.type === 'steal') this.stats[teamOf(e.skaterId)].steals++;
       else if (e.type === 'check') this.stats[teamOf(e.skaterId)].checks++;
       else if (e.type === 'shotBlock') this.stats[teamOf(e.skaterId)].blocks++;
@@ -230,15 +282,25 @@ export class Match implements GameMode {
     else if (this.phase === 'goal') status = `${TEAM_NAMES[this.lastScorer ?? HOME_TEAM]} score!`;
     else if (this.phase === 'ready') status = this.score.home + this.score.away === 0 ? 'Faceoff: get ready' : 'Get ready';
     else status = this.suddenDeath ? 'Sudden death: next goal wins' : `First to ${m.goalTarget}`;
+    const possession: [string, string] = ['Possession', totalPossession > 0 ? `${pct(home.possession, totalPossession)} - ${pct(away.possession, totalPossession)}` : '-'];
+    const stats: [string, string][] =
+      this.layout === 'team2'
+        ? [
+            ['Shots', `${home.shots} - ${away.shots}`],
+            ['Passes', `${home.completions}/${home.passes} - ${away.completions}/${away.passes}`],
+            ['Takeaways', `${home.steals + home.interceptions} - ${away.steals + away.interceptions}`],
+            possession,
+          ]
+        : [
+            ['Shots', `${home.shots} - ${away.shots}`],
+            ['Steals', `${home.steals} - ${away.steals}`],
+            possession,
+            ['Blocks', `${home.blocks} - ${away.blocks}`],
+          ];
     return {
-      title: '1v1',
+      title: this.layout === 'team2' ? '2v2' : '1v1',
       headline: `${this.score.home} - ${this.score.away}`,
-      stats: [
-        ['Shots', `${home.shots} - ${away.shots}`],
-        ['Steals', `${home.steals} - ${away.steals}`],
-        ['Possession', totalPossession > 0 ? `${pct(home.possession, totalPossession)} - ${pct(away.possession, totalPossession)}` : '-'],
-        ['Blocks', `${home.blocks} - ${away.blocks}`],
-      ],
+      stats,
       timeLeft: m.timeLimit > 0 && !this.suddenDeath ? Math.max(0, m.timeLimit - this.elapsed) : null,
       status,
       resetLabel: 'Restart',

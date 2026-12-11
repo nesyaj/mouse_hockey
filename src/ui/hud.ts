@@ -1,5 +1,5 @@
 import type { GameEvent, ModeId } from '../core/events';
-import { HOME_TEAM, PLAYER_ID } from '../core/state';
+import { HOME_TEAM, isHumanTeamId } from '../core/state';
 import { TEAM_LOOKS } from '../rendering/mouseSprite';
 import type { HudModel } from '../modes/mode';
 import type { Difficulty } from '../config/tuning';
@@ -26,6 +26,8 @@ export class Hud {
     practice: byId('btn-practice') as HTMLButtonElement,
     shootout: byId('btn-shootout') as HTMLButtonElement,
     match: byId('btn-match') as HTMLButtonElement,
+    team: byId('btn-team') as HTMLButtonElement,
+    controlsTeam: byId('controls-2v2'),
     difficulty: byId('sel-difficulty') as HTMLSelectElement,
     opponent: byId('sel-opponent') as HTMLSelectElement,
     opponentLabel: byId('lbl-opponent'),
@@ -47,6 +49,7 @@ export class Hud {
     this.el.practice.addEventListener('click', blurAfter(() => cb.onMode('practice')));
     this.el.shootout.addEventListener('click', blurAfter(() => cb.onMode('shootout')));
     this.el.match.addEventListener('click', blurAfter(() => cb.onMode('match')));
+    this.el.team.addEventListener('click', blurAfter(() => cb.onMode('team')));
     this.el.opponent.addEventListener('change', () => {
       const v = this.el.opponent.value;
       if (v === 'easy' || v === 'normal' || v === 'hard') cb.onOpponent(v);
@@ -64,8 +67,11 @@ export class Hud {
     this.el.practice.classList.toggle('active', mode === 'practice');
     this.el.shootout.classList.toggle('active', mode === 'shootout');
     this.el.match.classList.toggle('active', mode === 'match');
-    this.el.opponentLabel.hidden = mode !== 'match';
-    this.el.controls1v1.hidden = mode !== 'match';
+    this.el.team.classList.toggle('active', mode === 'team');
+    const competitive = mode === 'match' || mode === 'team';
+    this.el.opponentLabel.hidden = !competitive;
+    this.el.controls1v1.hidden = !competitive;
+    this.el.controlsTeam.hidden = mode !== 'team';
   }
 
   setOpponent(d: Difficulty | 'custom'): void {
@@ -117,7 +123,8 @@ export class Hud {
       else if (e.type === 'matchEnd') this.banner(e.winner === HOME_TEAM ? 'YOU WIN!' : 'RIVALS WIN', e.winner === HOME_TEAM ? 'goal' : 'other', 3);
       else if (e.type === 'suddenDeath') this.banner('SUDDEN DEATH', 'info', 1.6);
       else if (e.type === 'matchLive') this.banner('GO!', 'info', 0.6);
-      else if (e.type === 'steal' && e.skaterId === PLAYER_ID) this.banner('HOOKED!', 'save', 0.7);
+      else if (e.type === 'steal' && isHumanTeamId(e.skaterId)) this.banner('HOOKED!', 'save', 0.7);
+      else if (e.type === 'interception' && isHumanTeamId(e.skaterId)) this.banner('PICKED OFF!', 'save', 0.7);
     }
   }
 

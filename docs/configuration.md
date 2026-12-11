@@ -6,7 +6,7 @@ All gameplay tuning lives in `src/config/tuning.ts`. The live panel edits these 
 
 **Two kinds of friction.** "1/s" values are proportional: each second, speed is multiplied by about `e^(-value)`. "u/s²" values are constant decelerations.
 
-**Named configurations.** *Playtested v1* (Jaysen and Sam's Checkpoint 1 settings) is the default. *Original defaults* (Checkpoint 1 starting values) can be restored at any time. Goalie, shootout, camera, and all Round 2 (contact, AI, match) settings are the same in both.
+**Named configurations.** *Playtested v1* (Jaysen and Sam's Checkpoint 1 settings) is the default. *Original defaults* (Checkpoint 1 starting values) can be restored at any time. Goalie, shootout, camera, all Round 2 (contact, AI, match), and all Round 3 (passing, team) settings are the same in both.
 
 ## Skating
 
@@ -94,7 +94,7 @@ All gameplay tuning lives in `src/config/tuning.ts`. The live panel edits these 
 
 The difficulty menu on the scoreboard applies a preset. Changing any of those five goalie sliders by hand shows "Custom". Both goalies in 1v1 use the same goalie settings, so neither side has the better goalie.
 
-## Contact and stealing (1v1)
+## Contact and stealing (1v1, 2v2)
 
 | Setting | Default | Range | What it does |
 |---|---|---|---|
@@ -113,7 +113,7 @@ The difficulty menu on the scoreboard applies a preset. Changing any of those fi
 | `contact.checkStrength` | 220 u/s | 0 to 800 | Extra push given to a checked carrier. |
 | `contact.checkCooldown` | 1 s | 0 to 3 | Time before the same skater can land another check. |
 
-## Opponent AI (1v1)
+## Rival AI (1v1, 2v2)
 
 | Setting | Default | Range | What it does |
 |---|---|---|---|
@@ -125,7 +125,7 @@ The difficulty menu on the scoreboard applies a preset. Changing any of those fi
 | `ai.shootThreshold` | 0.4 | 0.05 to 1 | Minimum shot quality (0 to 1) before the AI shoots. Lower shoots sooner and from worse spots. Part of the difficulty preset. |
 | `ai.maxShotDistance` | 460 u | 150 to 900 | Beyond this distance from the net the AI rates a shot as worthless. |
 
-## 1v1 match
+## Match (1v1, 2v2)
 
 | Setting | Default | Range | What it does |
 |---|---|---|---|
@@ -135,7 +135,7 @@ The difficulty menu on the scoreboard applies a preset. Changing any of those fi
 | `match.goalPause` | 2 s | 0.5 to 5 | How long the puck sits in the net before the restart. |
 | `match.coverClearDelay` | 0.6 s | 0.1 to 3 | How long a goalie holds a covered puck before clearing it to a corner. |
 
-## Opponent difficulty presets (1v1)
+## Opponent difficulty presets (1v1, 2v2)
 
 | Preset | reactionTime | aimError | decisionNoise | aggression | shootThreshold |
 |---|---|---|---|---|---|
@@ -143,7 +143,7 @@ The difficulty menu on the scoreboard applies a preset. Changing any of those fi
 | Normal | 0.18 | 0.06 | 0.08 | 0.55 | 0.4 |
 | Hard | 0.1 | 0.03 | 0.04 | 0.8 | 0.32 |
 
-The **Rival** menu (shown in 1v1) applies an opponent preset. Presets only change how the AI thinks (reaction, aim, noise, aggression, shot selection), never physics: the AI skates and shoots under exactly the player's settings. Changing any of those five AI sliders by hand shows "Custom".
+The **Rival** menu (shown in 1v1 and 2v2) applies an opponent preset. In 2v2 it sets both rival skaters; your AI teammate always plays at the Normal preset (approved Round 3 Decision 3) and ignores the five preset sliders. Presets only change how the AI thinks (reaction, aim, noise, aggression, shot selection), never physics: the AI skates and shoots under exactly the player's settings. Changing any of those five AI sliders by hand shows "Custom".
 
 **Tuning notes.**
 
@@ -151,6 +151,33 @@ The **Rival** menu (shown in 1v1) applies an opponent preset. Presets only chang
 - Possession changes hands too fast: raise `contact.possessionProtect` and `contact.recoveryDelay`.
 - AI shoots from bad spots: raise `ai.shootThreshold`. AI holds the puck too long: lower it.
 - AI too sharp: raise `ai.reactionTime` and `ai.aimError`. Too passive: raise `ai.aggression`.
+
+## Passing (2v2)
+
+| Setting | Default | Range | What it does |
+|---|---|---|---|
+| `passing.passSpeed` | 600 u/s | 200 to 1500 | Puck speed of a pass. Keep it below Catchable puck speed (700) so opponents in the lane intercept it instead of deflecting it. |
+| `passing.maxLeadTime` | 0.35 s | 0 to 1 | Passes aim where a moving teammate will be, up to this far ahead. 0 = aim at the teammate's current spot. |
+| `passing.aiPassBias` | 0.1 | -0.5 to 0.5 | Added to the value of a pass when an AI carrier compares passing with carrying or shooting. Higher passes more. |
+| `passing.aiLaneClearance` | 40 u | 0 to 120 | How far opponents must be from the pass path (beyond what they can reach in time) for the AI to call the lane open. |
+
+Pass speed is the puck's actual speed. The release is solved so the passer's own momentum does not bend the pass or push it over the shot-block threshold. Passes use the same release path, post-release cooldown, and pickup rules as shots.
+
+## Team AI (2v2)
+
+| Setting | Default | Range | What it does |
+|---|---|---|---|
+| `team.supportDepth` | 120 u | 0 to 250 | How far behind the puck carrier the support skater trails. Higher = safer against breakaways, fewer forward passing options. |
+| `team.supportWidth` | 150 u | 60 to 260 | Sideways spacing between the support skater and the carrier. |
+| `team.roleCommitment` | 0.4 s | 0 to 2 | A teammate must be the better puck chaser for this long before roles swap. Stops flip-flopping. |
+| `team.roleMargin` | 40 u | 0 to 200 | How much closer to the puck a teammate must be before taking over the chase. |
+
+**Tuning notes.**
+
+- AI passes get picked off too often: raise `passing.aiLaneClearance`. Your passes arrive behind a moving teammate: raise `passing.maxLeadTime`; they arrive ahead of a teammate who stops: lower it.
+- AI passes too much or too little: adjust `passing.aiPassBias`.
+- Breakaways against after a missed shot: raise `team.supportDepth`.
+- Teammates swapping who chases too often: raise `team.roleCommitment` or `team.roleMargin`. Too slow to react: lower them.
 
 ## Fixed values (not in the panel)
 
@@ -172,6 +199,9 @@ The **Rival** menu (shown in 1v1) applies an opponent preset. Presets only chang
 | Skater bump event threshold, check puck nudge | `src/physics/contact.ts` | 60 u/s, 120 u/s |
 | AI internals (commitment bonus, recover time, defense gap and depth, shooting depth, pressure radius, steering gain) | `src/ai/skater.ts` | see constants at top of file |
 | 1v1 start and restart spots | `src/core/state.ts` | skaters 126 u from center; restart carrier 329 u into its own half, scorer 60 u from center |
+| 2v2 slots (`team2Slots`) | `src/core/state.ts` | faceoff (0, 126) and (-110, 301); conceding (0, 329) with puck and (120, 420); scoring (0, 60) and (-120, 168). Home values shown; rivals are the mirror (y flipped). |
+| Team AI internals (pass min/max distance, minimum carry before passing, cover extra depth, support board margin) | `src/ai/skater.ts` | 70 / 520 u, 0.35 s (0.12 s under pressure), 70 u, 45 u |
+| Role look-ahead (seconds of puck motion used to pick the chaser) | `src/ai/team.ts` | 0.3 s |
 
 ## Saving and sharing settings
 

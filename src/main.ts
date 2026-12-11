@@ -10,11 +10,10 @@ import {
   currentDifficulty,
   currentOpponentDifficulty,
 } from './config/tuning';
-import type { PlayerCommand } from './core/commands';
 import type { GameEvent, ModeId } from './core/events';
 import { FixedStepLoop } from './core/loop';
-import { createGameState, PLAYER_ID, setLayout } from './core/state';
-import { step } from './core/simulation';
+import { runStep } from './core/control';
+import { createGameState, setLayout } from './core/state';
 import { InputController } from './input/input';
 import { FreePractice } from './modes/freePractice';
 import { Match } from './modes/match';
@@ -44,7 +43,8 @@ const commentary = new Commentary();
 const refView = new RefereeView(document.getElementById('ref-bubble')!, document.getElementById('ref-portrait') as HTMLCanvasElement);
 
 const match = new Match(Date.now() % 100000);
-const modes: Record<ModeId, GameMode> = { practice: new FreePractice(), shootout: new Shootout(), match };
+const team = new Match(Date.now() % 100000, { layout: 'team2' });
+const modes: Record<ModeId, GameMode> = { practice: new FreePractice(), shootout: new Shootout(), match, team };
 let mode: GameMode = modes.practice;
 
 const debug = { enabled: new URLSearchParams(location.search).has('debug') };
@@ -115,20 +115,17 @@ function frame(now: number): void {
 
   renderer.resize(state);
   renderer.debug = debug.enabled;
-  renderer.debugExtra = debug.enabled && mode === match ? match.ai.debugLines() : [];
+  renderer.debugExtra = debug.enabled && mode instanceof Match ? mode.debugLines(state) : [];
 
   // Simulation steps. The cursor is converted to world space with the camera transform
   // of the frame currently on screen, so aim matches what the player sees.
   const steps = loop.advance(frameDt);
-  // Every skater gets its command the same way: human from input, AI from its controller,
-  // and the mode filters both identically.
+  // Every skater gets its command the same way: the human's for the skater they control
+  // (see core/control.ts for the switching rules), AI for every other skater, and the mode
+  // filters both identically.
   for (let i = 0; i < steps; i++) {
-    const player = state.skaters.find((s) => s.id === PLAYER_ID)!;
-    const commands: Record<string, PlayerCommand> = { [PLAYER_ID]: mode.filterCommand(input.command(renderer.view, player.aim), PLAYER_ID) };
-    for (const c of mode.controllers?.() ?? []) commands[c.skaterId] = mode.filterCommand(c.command(state, loop.stepSeconds), c.skaterId);
-    const simEvents = step(state, commands, loop.stepSeconds);
-    const modeEvents = mode.afterStep(state, simEvents, loop.stepSeconds);
-    present([...simEvents, ...modeEvents]);
+    const controlled = state.skaters.find((s) => s.id === state.controlledId) ?? state.skaters[0];
+    present(runStep(state, mode, input.humanInput(renderer.view, controlled.aim), loop.stepSeconds));
   }
 
   // Presentation: commentary timing, camera, drawing, HUD.

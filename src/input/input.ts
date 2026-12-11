@@ -1,4 +1,5 @@
 import type { PlayerCommand } from '../core/commands';
+import type { HumanInput } from '../core/control';
 import type { Vec2 } from '../core/vec2';
 import { screenToWorld, type ViewTransform } from '../rendering/camera';
 
@@ -17,6 +18,8 @@ export class InputController {
   private pointerSeen = false;
   private shootQueued = false;
   private stealQueued = false;
+  private passQueued = false;
+  private switchQueued = false;
 
   constructor(private canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', (e) => {
@@ -27,6 +30,14 @@ export class InputController {
       } else if (e.code === 'Space') {
         // Alternate tail-hook key (approved Decision 1). Ignore auto-repeat so holding it does not spam.
         if (!e.repeat) this.stealQueued = true;
+        e.preventDefault();
+      } else if (e.code === 'KeyE') {
+        // Pass (Round 3). Edge-triggered; auto-repeat ignored.
+        if (!e.repeat) this.passQueued = true;
+        e.preventDefault();
+      } else if (e.code === 'KeyQ') {
+        // Switch skater (Round 3). Edge-triggered; auto-repeat ignored.
+        if (!e.repeat) this.switchQueued = true;
         e.preventDefault();
       }
     });
@@ -67,9 +78,19 @@ export class InputController {
     const aim = this.pointerSeen ? screenToWorld(view, this.pointerCss.x, this.pointerCss.y) : fallbackAim;
     const shoot = this.shootQueued;
     const steal = this.stealQueued;
+    const pass = this.passQueued;
     this.shootQueued = false;
     this.stealQueued = false;
-    return { move, aim, shoot, steal };
+    this.passQueued = false;
+    return { move, aim, shoot, steal, pass };
+  }
+
+  /** Command plus the team-level switch request for the next step. Each queued key press is consumed by exactly one step. */
+  humanInput(view: ViewTransform, fallbackAim: Vec2): HumanInput {
+    const cmd = this.command(view, fallbackAim);
+    const switchPressed = this.switchQueued;
+    this.switchQueued = false;
+    return { cmd, switchPressed };
   }
 }
 

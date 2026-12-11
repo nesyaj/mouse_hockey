@@ -1,6 +1,6 @@
 import { GHOST_MOUSE_LINES, type LineCategory } from '../content/ghostMouseLines';
 import type { GameEvent } from '../core/events';
-import { HOME_TEAM, PLAYER_ID } from '../core/state';
+import { HOME_TEAM, isHumanTeamId } from '../core/state';
 import { seededRandom } from '../core/random';
 import { drawGhostMouse, type GhostMood } from '../rendering/mouseSprite';
 
@@ -22,6 +22,7 @@ const PRIORITY: Record<LineCategory, number> = {
   conceded: 3, matchPoint: 3, comeback: 3, suddenDeath: 3,
   steal: 2, stolenFrom: 2, check: 2, checked: 2, shotBlock: 2,
   stealMiss: 1,
+  teamStart: 4, pass: 1, intercepted: 2, interception: 2,
 };
 
 export interface Line {
@@ -44,6 +45,7 @@ export class Commentary {
   private clock = 0;
   private greeted = false;
   private whiffs = 0;
+  private passes = 0;
 
   /** Pick a line, avoiding the one used last time in the same category. */
   pick(category: LineCategory): Line {
@@ -93,7 +95,7 @@ export class Commentary {
           this.greeted = true;
           return 'welcome';
         }
-        return e.mode === 'practice' ? 'practiceStart' : e.mode === 'shootout' ? 'shootoutStart' : 'matchStart';
+        return e.mode === 'practice' ? 'practiceStart' : e.mode === 'shootout' ? 'shootoutStart' : e.mode === 'team' ? 'teamStart' : 'matchStart';
       case 'attemptStart':
         return e.attempt > 1 ? 'attemptStart' : null;
       case 'goal':
@@ -123,12 +125,17 @@ export class Commentary {
       case 'suddenDeath':
         return 'suddenDeath';
       case 'steal':
-        return e.skaterId === PLAYER_ID ? 'steal' : e.victimId === PLAYER_ID ? 'stolenFrom' : null;
+        return isHumanTeamId(e.skaterId) ? 'steal' : isHumanTeamId(e.victimId) ? 'stolenFrom' : null;
       case 'stealMiss':
-        // Only every other whiff by the player, so he does not nag.
-        return e.skaterId === PLAYER_ID && ++this.whiffs % 2 === 0 ? 'stealMiss' : null;
+        // Only every other whiff by the player's team, so he does not nag.
+        return isHumanTeamId(e.skaterId) && ++this.whiffs % 2 === 0 ? 'stealMiss' : null;
       case 'check':
-        return e.skaterId === PLAYER_ID ? 'check' : e.victimId === PLAYER_ID ? 'checked' : null;
+        return isHumanTeamId(e.skaterId) ? 'check' : isHumanTeamId(e.victimId) ? 'checked' : null;
+      case 'passComplete':
+        // Only every third completed Beach House pass, so he does not chatter.
+        return isHumanTeamId(e.skaterId) && ++this.passes % 3 === 0 ? 'pass' : null;
+      case 'interception':
+        return isHumanTeamId(e.skaterId) ? 'interception' : isHumanTeamId(e.fromId) ? 'intercepted' : null;
       case 'shotBlock':
         return 'shotBlock';
       case 'boardHit':

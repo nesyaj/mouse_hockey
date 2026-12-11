@@ -51,7 +51,7 @@ export const emptyStats = (): ShotStats => ({ shots: 0, goals: 0, saves: 0, post
 /** Count the shot-related events every mode cares about. */
 export function tallyEvents(stats: ShotStats, events: SimEvent[]): void {
   for (const e of events) {
-    if (e.type === 'release') stats.shots++;
+    if (e.type === 'release' && e.kind === 'shot') stats.shots++;
     else if (e.type === 'save') stats.saves++;
     else if (e.type === 'post') stats.posts++;
     else if (e.type === 'knockLoose') stats.pokeChecks++;

@@ -39,6 +39,16 @@ Status key: **Approved** (by Jaysen and Sam), **Implemented** (approved and buil
 | D-029 | Skater collisions are a symmetric pairwise pass after movement (equal mass) | Implemented | Round 2. Order-independent, momentum-conserving (tested). |
 | D-030 | Opponent AI: utility-scored behaviors with commitment, delayed perception, seeded randomness | Implemented | Round 2. `src/ai/skater.ts`. No ML or search. Reproducible from a seed. |
 | D-031 | Added `resolveJsonModule` to `tsconfig.json` | Implemented | Round 2. So the golden fixture loads as JSON without adding `@types/node`. No new dependencies. |
+| D-032 | 1v1 golden-run regression test recorded on the Round 2 baseline (316ae77) | Implemented | Round 3. `tests/goldenVersus.test.ts`: a scripted human against the seeded Rival through full match rules (120 s, ends 0-5). Must reproduce exactly. |
+| D-033 | Layout `team2` (2v2) with stable ids `home-1`, `home-2`, `away-1`, `away-2`; mirrored slot table for faceoff and restarts | Implemented | Round 3. `single` and `versus` unchanged (ids `player` / `rival`). |
+| D-034 | Control ownership is separate from entity identity: `GameState.controlledId` plus `core/control.ts` | Implemented | Round 3. Simulation never reads it. `runStep` builds exactly one command per skater per step (human for the controlled skater, AI for the rest). Always `player` in 1v1 and single-skater modes. |
+| D-035 | Passing reuses `releasePuck`; release solved so the puck's resulting velocity is `passSpeed` toward the lead point | Implemented | Round 3. `physics/passing.ts`. Lead capped by `passing.maxLeadTime`. Passes do not arm `liveShotId` (no saves on passes). `release` event carries `kind: 'shot' \| 'pass'`. |
+| D-036 | Puck remembers its last release kind and releaser until the next pickup | Implemented | Round 3. Possession emits `passComplete` and `interception`. |
+| D-037 | Team roles via one `TeamCoordinator` per team (carrier, support, pursuer, cover) with commitment and margin | Implemented | Round 3. `ai/team.ts`. Includes the human's skater in assignment; works for any roster size. |
+| D-038 | `SkaterAI` extended, not replaced: team behaviors (support, cover, pass decision) only run with a coordinator | Implemented | Round 3. 1v1 runs the Round 2 logic exactly (D-032 golden passes). AI watches (`observe`) while the human drives its skater and re-decides on hand-back. |
+| D-039 | `Match` serves both 1v1 and 2v2 (`new Match(seed, { layout })`) | Implemented | Round 3. One rules engine. Mode ids `match` (1v1) and `team` (2v2). |
+| D-041 | The 1v1 golden recording is keyed by a fingerprint of the machine's Math results | Implemented | Round 3, after the first Mac run failed. The 1v1 match is chaotic: a 1-ulp difference in `Math.atan2` diverges it within about 2 s (sin, cos, exp within 10 to 22 s), and engines on different platforms may round these differently. The exact check runs when a recording exists for the current fingerprint; otherwise the test skips with instructions. Recordings must come from the Round 2 code (316ae77). The Round 1 golden is unaffected (it survives the same noise). |
+| D-040 | Pairwise skater collisions in a pile-up of three or more mice are resolved sequentially | Documented | Round 3 clarification of D-029: exact order independence holds per pair; in multi-body pile-ups roster order changes details slightly. Momentum is still conserved (tested). |
 
 ## Gameplay
 
@@ -81,3 +91,13 @@ Status key: **Approved** (by Jaysen and Sam), **Implemented** (approved and buil
 | G-035 | Match format: first to 5; optional time limit (off by default); tie at time = sudden death | Approved (Decision 8), implemented | |
 | G-036 | Nearest skater wins a contested loose puck (ties keep the old order) | Implemented | Round 2. Identical to Round 1 with one skater. |
 | G-037 | Fresh possession shows a pulsing white ring; spins show the tail-sweep and reach circle | Assumption | Placeholder feedback; renderer only. |
+| G-038 | 2v2: two skaters and an AI goalie per team; exactly one human-controlled skater | Approved, implemented | Round 3. Free Practice, Shootout, and 1v1 unchanged. |
+| G-039 | Pass on **E**, auto-targeted at the teammate with bounded lead | Approved (Round 3 Decision 1), implemented | Cursor stays for shooting. |
+| G-040 | Default pass speed 600 u/s, below the 700 u/s shot-block threshold | Approved (Decision 2), implemented | Opponents in the lane catch (intercept) passes rather than deflect them. |
+| G-041 | AI teammate plays at the Normal preset; Rival difficulty sets only the rivals | Approved (Decision 3), implemented | |
+| G-042 | Switching: automatic to a friendly skater who gains the puck; **Q** switches manually when no friendly skater has the puck; Q works while your own pass is in flight; queued shoot/pass/steal are dropped on any switch | Approved (Decision 4), implemented | No automatic "nearest to puck" switching. |
+| G-043 | 2v2 exact pickup ties: the team that did not last touch wins; otherwise alternate | Approved (Decision 5), implemented | 1v1 and single modes keep G-036 (array order on exact ties). |
+| G-044 | Shoot and pass on the same step: the shot wins | Approved (Decision 6), implemented | One release per step. |
+| G-045 | AI support skater trails the carrier (`team.supportDepth` 120 u) | Assumption | Main lever against breakaways after a missed shot. Tune by playtest. |
+| G-046 | AI skaters route around a net to reach a puck behind it (2v2 only) | Assumption | Fixes a stall found in headless soak (puck pinned between net and end boards). The 1v1 Rival keeps Round 2 steering, so the same stall is theoretically possible there. |
+| G-047 | 2v2 scoreboard: Shots, Passes (completed/attempted), Takeaways (steals + interceptions), Possession | Assumption | |

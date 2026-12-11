@@ -11,6 +11,7 @@ import { resolveSkaterCollisions, resolveSteals, skatingFor, tickContactTimers, 
 import { stepSkater, stepStick, type SkaterObstacles } from '../physics/skating';
 import { stepPuck, type PuckBody } from '../physics/puck';
 import { releasePuck, shotDirection, updatePossession } from '../physics/possession';
+import { planPass } from '../physics/passing';
 
 /** A slow puck this close to the goalie (beyond touching) counts as "resting against" him. */
 const COVER_CONTACT_SLACK = 6;
@@ -29,7 +30,7 @@ const CLEAR_SPEED = 420;
  * goals, goalies, and skaters; every skater obeys exactly the same rules.
  *
  * Order matters:
- *  1. Shots and tail-hook spin starts (positions from the end of last step, matching what the player saw).
+ *  1. Shots, passes, and tail-hook spin starts (positions from the end of last step, matching what the player saw).
  *  2. Skater movement and stick swing (boards, nets, goal-mouth barriers, goalie bodies).
  *  3. Skater-to-skater collisions (bumps and, if enabled, body checks).
  *  4. Goalie AI (sees the puck as it was before this step's puck movement, then delayed further).
@@ -56,7 +57,19 @@ export function step(state: GameState, commands: Record<string, PlayerCommand>, 
     if (cmd.shoot && puck.carrierId === s.id) {
       const dir = shotDirection(puck, s);
       releasePuck(puck, s, dir, tuning.shooting.shotSpeed, tuning.shooting.momentumInheritance, tuning.possession.releaseCooldown);
+      puck.releaseKind = 'shot';
+      puck.releaseBy = s.id;
       events.push({ type: 'release', skaterId: s.id, pos: copy(puck.pos), speed: Math.hypot(puck.vel.x, puck.vel.y), kind: 'shot' });
+    } else if (cmd.pass && puck.carrierId === s.id) {
+      // Shot wins over pass on the same step (only one release per step). Same release path as a shot.
+      const plan = planPass(puck, s, skaters, tuning, cmd.passTo);
+      if (plan) {
+        releasePuck(puck, s, plan.dir, plan.speed, tuning.shooting.momentumInheritance, tuning.possession.releaseCooldown);
+        puck.liveShotId = 0; // a pass is not a shot: a goalie touching it is not a save
+        puck.releaseKind = 'pass';
+        puck.releaseBy = s.id;
+        events.push({ type: 'release', skaterId: s.id, pos: copy(puck.pos), speed: Math.hypot(puck.vel.x, puck.vel.y), kind: 'pass', targetId: plan.target.id });
+      }
     }
     if (cmd.steal) tryStartSpin(s, puck, ct, events);
   }
@@ -92,7 +105,7 @@ export function step(state: GameState, commands: Record<string, PlayerCommand>, 
     events,
     allColliders,
     goalies.map((g) => ({ pos: g.pos, vel: g.vel, radius: gt.radius, knockSpeed: gt.knockSpeed, team: g.team })),
-    { catchMaxSpeed: ct.catchMaxSpeed, possessionProtect: ct.possessionProtect },
+    { catchMaxSpeed: ct.catchMaxSpeed, possessionProtect: ct.possessionProtect, neutralTies: state.layout === 'team2' },
   );
   resolveSteals(skaters, puck, ct, events);
 
@@ -175,5 +188,7 @@ export function goalieClearPuck(state: GameState, awayFrom?: Vec2): void {
   puck.vel = { x: dir.x * CLEAR_SPEED, y: dir.y * CLEAR_SPEED };
   // A clear is nobody's shot: anyone may pick it up.
   puck.lastCarrierTeam = null;
+  puck.releaseKind = null;
+  puck.releaseBy = null;
   goalie.coverTimer = -CLEAR_COVER_COOLDOWN;
 }
