@@ -8,21 +8,36 @@ import { containInRink } from './boards';
 import { resolveCircleCapsule, type Capsule } from './colliders';
 import { stickPoint } from './skating';
 
-/** The goalie as seen by the possession system. */
+/** A goalie as seen by the possession system. */
 export interface PossessionGoalie {
   pos: Vec2;
   vel: Vec2;
   radius: number;
   knockSpeed: number;
+  /** Goalies only knock loose pucks carried by the other team (approved Decision 6). */
+  team?: string;
+}
+
+/** Optional Round 2 rules. Leaving them out gives exactly the Round 1 behavior. */
+export interface PossessionRules {
+  /**
+   * A loose puck last carried by another team and moving faster than this cannot be
+   * picked up (it is a shot; skaters block it instead). Teammates and the shooter are unaffected.
+   */
+  catchMaxSpeed?: number;
+  /** Seconds a skater's fresh possession is protected from steals and checks. */
+  possessionProtect?: number;
 }
 
 /**
  * Automatic possession.
  *
  * - A carried puck sits on the stick blade and moves with the skater (momentum is kept).
- * - A loose puck attaches to the first eligible skater within `pickupRadius`.
- * - A skater who just released the puck (or was poke-checked) is ineligible for `releaseCooldown` seconds.
- * - A carried puck that touches the goalie is knocked loose (approved decision G-001).
+ * - A loose puck attaches to the nearest eligible skater within `pickupRadius`.
+ * - A skater who just released or lost the puck is ineligible while `pickupCooldown` runs.
+ * - A carried puck that touches an opposing goalie is knocked loose (approved decision G-001).
+ * - Proximity alone never takes a carried puck from its carrier (Round 2). Only a steal or a
+ *   check can, and those live in physics/contact.ts.
  */
 export function updatePossession(
   puck: Puck,
@@ -32,21 +47,35 @@ export function updatePossession(
   dt: number,
   events?: SimEvent[],
   colliders: Capsule[] = [],
-  goalie?: PossessionGoalie,
+  goalies: PossessionGoalie | PossessionGoalie[] = [],
+  rules: PossessionRules = {},
 ): void {
+  const goalieList = Array.isArray(goalies) ? goalies : [goalies];
   for (const s of skaters) s.pickupCooldown = Math.max(0, s.pickupCooldown - dt);
 
   if (puck.carrierId === null && !puck.scored && !puck.covered) {
+    const puckSpeed = Math.hypot(puck.vel.x, puck.vel.y);
+    let best: Skater | null = null;
+    let bestD = Infinity;
     for (const s of skaters) {
       if (s.pickupCooldown > 0) continue;
-      if (distance(s.pos, puck.pos) <= tuning.pickupRadius) {
-        puck.carrierId = s.id;
-        puck.liveShotId = 0;
-        // Point the stick at where the puck already is so it does not visibly snap.
-        s.stickAngle = Math.atan2(puck.pos.y - s.pos.y, puck.pos.x - s.pos.x);
-        events?.push({ type: 'pickup', skaterId: s.id, pos: { ...puck.pos } });
-        break;
-      }
+      const d = distance(s.pos, puck.pos);
+      if (d > tuning.pickupRadius || d >= bestD) continue;
+      const opposing = puck.lastCarrierTeam !== null && puck.lastCarrierTeam !== s.team;
+      if (opposing && rules.catchMaxSpeed !== undefined && puckSpeed > rules.catchMaxSpeed) continue;
+      best = s;
+      bestD = d;
+    }
+    if (best) {
+      const s = best;
+      puck.carrierId = s.id;
+      puck.liveShotId = 0;
+      puck.lastCarrierId = s.id;
+      puck.lastCarrierTeam = s.team;
+      if (rules.possessionProtect) s.protectTimer = rules.possessionProtect;
+      // Point the stick at where the puck already is so it does not visibly snap.
+      s.stickAngle = Math.atan2(puck.pos.y - s.pos.y, puck.pos.x - s.pos.x);
+      events?.push({ type: 'pickup', skaterId: s.id, pos: { ...puck.pos } });
     }
   }
 
@@ -54,12 +83,16 @@ export function updatePossession(
   if (!carrier) return;
   carryPuck(puck, carrier, tuning.carryDistance, rink, colliders);
 
-  if (goalie && distance(puck.pos, goalie.pos) < puck.radius + goalie.radius) {
-    const n = normalizeOrZero({ x: puck.pos.x - goalie.pos.x, y: puck.pos.y - goalie.pos.y });
-    puck.carrierId = null;
-    puck.vel = { x: n.x * goalie.knockSpeed + goalie.vel.x, y: n.y * goalie.knockSpeed + goalie.vel.y };
-    carrier.pickupCooldown = tuning.releaseCooldown;
-    events?.push({ type: 'knockLoose', skaterId: carrier.id, pos: { ...puck.pos } });
+  for (const goalie of goalieList) {
+    if (goalie.team !== undefined && goalie.team === carrier.team) continue;
+    if (distance(puck.pos, goalie.pos) < puck.radius + goalie.radius) {
+      const n = normalizeOrZero({ x: puck.pos.x - goalie.pos.x, y: puck.pos.y - goalie.pos.y });
+      puck.carrierId = null;
+      puck.vel = { x: n.x * goalie.knockSpeed + goalie.vel.x, y: n.y * goalie.knockSpeed + goalie.vel.y };
+      carrier.pickupCooldown = tuning.releaseCooldown;
+      events?.push({ type: 'knockLoose', skaterId: carrier.id, pos: { ...puck.pos } });
+      break;
+    }
   }
 }
 

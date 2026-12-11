@@ -11,10 +11,25 @@ const IMPACT_EVENT_MIN_SPEED = 40;
 /** Minimum closing speed for a goalie contact to count as a save. */
 export const SAVE_MIN_SPEED = 200;
 
+/** A round moving body a loose puck bounces off. */
+export interface PuckBody {
+  id: string;
+  pos: Vec2;
+  vel: Vec2;
+  radius: number;
+  restitution: number;
+}
+
 /** Everything a loose puck can touch, apart from the boards. */
 export interface PuckWorld {
-  goal: GoalGeometry;
-  goalie: { pos: Vec2; vel: Vec2; radius: number; restitution: number } | null;
+  goals: GoalGeometry[];
+  goalies: PuckBody[];
+  /**
+   * Skaters who block the puck while it is faster than `blockMinSpeed` (shot blocks).
+   * The caller decides who is eligible (opponents of the shooter); slower pucks pass to pickup.
+   */
+  blockers?: PuckBody[];
+  blockMinSpeed?: number;
 }
 
 /**
@@ -44,7 +59,7 @@ export function stepPuck(
   }
 
   // Even a stopped puck must be checked against a goalie that moves into it.
-  const goalieMoving = world?.goalie && (world.goalie.vel.x !== 0 || world.goalie.vel.y !== 0);
+  const goalieMoving = world?.goalies.some((g) => g.vel.x !== 0 || g.vel.y !== 0);
   if (speed === 0 && !goalieMoving) return;
 
   const maxStepDistance = p.radius * 0.5;
@@ -66,23 +81,25 @@ export function stepPuck(
 
     if (world) {
       const g = rink.goal;
-      for (const cap of world.goal.colliders) {
-        // The mouth is open to a live puck; once scored, it closes so the puck stays in the net.
-        const solid = cap.blocksPuck || (cap.kind === 'mouth' && p.scored);
-        if (!solid) continue;
-        const hit = resolveCircleCapsule(pos, p.radius, cap);
-        if (!hit.hit) continue;
-        const isPost = cap.kind === 'post';
-        const b = bounce(p.vel, hit.normal, isPost ? g.postRestitution : g.netRestitution, isPost ? 1 : g.netGrip);
-        p.vel = b.vel;
-        pos = hit.pos;
-        if (events && b.impactSpeed > IMPACT_EVENT_MIN_SPEED) {
-          events.push({ type: isPost ? 'post' : 'netHit', pos, impactSpeed: b.impactSpeed });
+      for (const goal of world.goals) {
+        for (const cap of goal.colliders) {
+          // The mouth is open to a live puck; once scored, it closes so the puck stays in the net.
+          const solid = cap.blocksPuck || (cap.kind === 'mouth' && p.scored);
+          if (!solid) continue;
+          const hit = resolveCircleCapsule(pos, p.radius, cap);
+          if (!hit.hit) continue;
+          const isPost = cap.kind === 'post';
+          const b = bounce(p.vel, hit.normal, isPost ? g.postRestitution : g.netRestitution, isPost ? 1 : g.netGrip);
+          p.vel = b.vel;
+          pos = hit.pos;
+          if (events && b.impactSpeed > IMPACT_EVENT_MIN_SPEED) {
+            events.push({ type: isPost ? 'post' : 'netHit', pos, impactSpeed: b.impactSpeed });
+          }
         }
       }
 
-      const gk = world.goalie;
-      if (gk && !p.scored) {
+      for (const gk of world.goalies) {
+        if (p.scored) break;
         const hit = resolveCircleCircle(pos, p.radius, gk.pos, gk.radius);
         if (hit.hit) {
           // Bounce in the goalie's frame of reference, so a moving goalie pushes the puck.
@@ -92,15 +109,34 @@ export function stepPuck(
           pos = hit.pos;
           if (b.impactSpeed > SAVE_MIN_SPEED && p.liveShotId !== 0 && !p.scored) {
             p.liveShotId = 0; // one save per shot
-            events?.push({ type: 'save', pos, speed: b.impactSpeed });
+            events?.push({ type: 'save', pos, speed: b.impactSpeed, goalieId: gk.id });
           }
         }
       }
 
-      if (!p.scored && isInGoal(pos, p.radius, world.goal)) {
-        p.scored = true;
-        p.liveShotId = 0;
-        events?.push({ type: 'goal', pos, speed: Math.hypot(p.vel.x, p.vel.y) });
+      if (world.blockers && !p.scored) {
+        for (const sk of world.blockers) {
+          if (Math.hypot(p.vel.x, p.vel.y) <= (world.blockMinSpeed ?? Infinity)) break;
+          const hit = resolveCircleCircle(pos, p.radius, sk.pos, sk.radius);
+          if (!hit.hit) continue;
+          const rel = { x: p.vel.x - sk.vel.x, y: p.vel.y - sk.vel.y };
+          const b = bounce(rel, hit.normal, sk.restitution, 0.8);
+          p.vel = { x: b.vel.x + sk.vel.x, y: b.vel.y + sk.vel.y };
+          pos = hit.pos;
+          events?.push({ type: 'shotBlock', skaterId: sk.id, pos, speed: b.impactSpeed });
+        }
+      }
+
+      if (!p.scored) {
+        for (let gi = 0; gi < world.goals.length; gi++) {
+          const goal = world.goals[gi];
+          if (isInGoal(pos, p.radius, goal)) {
+            p.scored = true;
+            p.liveShotId = 0;
+            events?.push({ type: 'goal', pos, speed: Math.hypot(p.vel.x, p.vel.y), goalIndex: gi, team: goal.team });
+            break;
+          }
+        }
       }
     }
 
@@ -113,5 +149,7 @@ export function stepPuck(
  * The net walls keep a scored puck inside, so this is checked only on the way in.
  */
 export function isInGoal(pos: Vec2, r: number, goal: GoalGeometry): boolean {
-  return pos.y <= goal.lineY - r && pos.y >= goal.backY && pos.x > goal.leftX && pos.x < goal.rightX;
+  const insideX = pos.x > goal.leftX && pos.x < goal.rightX;
+  if (goal.end === 'bottom') return pos.y >= goal.lineY + r && pos.y <= goal.backY && insideX;
+  return pos.y <= goal.lineY - r && pos.y >= goal.backY && insideX;
 }

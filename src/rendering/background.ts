@@ -1,4 +1,4 @@
-import { goalLineY, type RinkConfig } from '../config/rink';
+import { goalLineY, type RinkConfig, type RinkEnd } from '../config/rink';
 import { seededRandom } from '../core/random';
 import type { Bounds } from './camera';
 
@@ -21,11 +21,11 @@ export function roundedRectPath(ctx: CanvasRenderingContext2D, w: number, h: num
  * Draw the static scene (kitchen counter, props, boards, ice, markings) in world coordinates.
  * The renderer caches this in an offscreen canvas; the net is drawn live so the puck can sit inside it.
  */
-export function drawBackground(ctx: CanvasRenderingContext2D, rink: RinkConfig, area: Bounds): void {
+export function drawBackground(ctx: CanvasRenderingContext2D, rink: RinkConfig, area: Bounds, goalEnds: RinkEnd[] = ['top']): void {
   const rand = seededRandom(1987);
   drawCounter(ctx, area, rand);
   drawProps(ctx, rink, rand);
-  drawBoardsAndIce(ctx, rink, rand);
+  drawBoardsAndIce(ctx, rink, rand, goalEnds);
   drawWarmLight(ctx, area);
 }
 
@@ -228,7 +228,7 @@ function bottleCap(ctx: CanvasRenderingContext2D, x: number, y: number, r: numbe
 }
 
 /** Popsicle-stick boards, ice surface, scratches, and line markings for a vertical rink. */
-function drawBoardsAndIce(ctx: CanvasRenderingContext2D, rink: RinkConfig, rand: () => number): void {
+function drawBoardsAndIce(ctx: CanvasRenderingContext2D, rink: RinkConfig, rand: () => number, goalEnds: RinkEnd[]): void {
   const { width: w, height: h, cornerRadius: r } = rink;
   const t = BOARD_THICKNESS;
 
@@ -326,16 +326,20 @@ function drawBoardsAndIce(ctx: CanvasRenderingContext2D, rink: RinkConfig, rand:
     }
   }
 
-  // Goal crease (attacking end): light-blue half circle in front of the goal line
+  // Goal creases: light-blue half circle in front of each goal line that has a net
   ctx.fillStyle = 'rgba(120, 180, 240, 0.35)';
   ctx.strokeStyle = 'rgba(200, 40, 40, 0.5)';
   ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(-rink.goal.width * 0.6, gl);
-  ctx.arc(0, gl, rink.goal.width * 0.6, 0, Math.PI, false);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
+  for (const end of goalEnds) {
+    const y = end === 'top' ? gl : -gl;
+    ctx.beginPath();
+    ctx.moveTo(-rink.goal.width * 0.6, y);
+    if (end === 'top') ctx.arc(0, y, rink.goal.width * 0.6, 0, Math.PI, false);
+    else ctx.arc(0, y, rink.goal.width * 0.6, 0, Math.PI, true);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
 
   roundedRectPath(ctx, w, h, r);
   ctx.strokeStyle = 'rgba(90, 120, 150, 0.18)';

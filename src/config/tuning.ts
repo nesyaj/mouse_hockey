@@ -58,6 +58,41 @@ export interface Tuning {
     trailDuration: number;
     trailMinSpeed: number;
   };
+  /** Round 2: skater contact, shot blocks, tail-hook steals, body checks. */
+  contact: {
+    skaterRestitution: number;
+    catchMaxSpeed: number;
+    shotBlockRestitution: number;
+    stealRange: number;
+    stealDuration: number;
+    stealCooldown: number;
+    stealMoveFactor: number;
+    stealTapSpeed: number;
+    possessionProtect: number;
+    recoveryDelay: number;
+    checkEnabled: number;
+    checkMinSpeed: number;
+    checkStrength: number;
+    checkCooldown: number;
+  };
+  /** Round 2: opposing skater AI. */
+  ai: {
+    reactionTime: number;
+    decisionInterval: number;
+    aimError: number;
+    decisionNoise: number;
+    aggression: number;
+    shootThreshold: number;
+    maxShotDistance: number;
+  };
+  /** Round 2: 1v1 match rules. */
+  match: {
+    goalTarget: number;
+    timeLimit: number;
+    readyPause: number;
+    goalPause: number;
+    coverClearDelay: number;
+  };
 }
 
 export type TuningGroup = keyof Tuning;
@@ -89,6 +124,45 @@ const newInCheckpoint2 = (): Pick<Tuning, 'goalie' | 'shootout' | 'camera'> => (
   },
 });
 
+/** Opponent difficulty presets. Each sets only these AI values (never physics, so the AI skates and shoots like the player). */
+export const OPPONENT_DIFFICULTY = {
+  easy: { reactionTime: 0.3, aimError: 0.12, decisionNoise: 0.15, aggression: 0.3, shootThreshold: 0.5 },
+  normal: { reactionTime: 0.18, aimError: 0.06, decisionNoise: 0.08, aggression: 0.55, shootThreshold: 0.4 },
+  hard: { reactionTime: 0.1, aimError: 0.03, decisionNoise: 0.04, aggression: 0.8, shootThreshold: 0.32 },
+} as const;
+
+/** Round 2 defaults (contact, AI, match) shared by every named configuration. */
+const newInRound2 = (): Pick<Tuning, 'contact' | 'ai' | 'match'> => ({
+  contact: {
+    skaterRestitution: 0.5,
+    catchMaxSpeed: 700,
+    shotBlockRestitution: 0.3,
+    stealRange: 36,
+    stealDuration: 0.25,
+    stealCooldown: 0.8,
+    stealMoveFactor: 0.45,
+    stealTapSpeed: 120,
+    possessionProtect: 0.35,
+    recoveryDelay: 0.6,
+    checkEnabled: 0,
+    checkMinSpeed: 260,
+    checkStrength: 220,
+    checkCooldown: 1,
+  },
+  ai: {
+    ...OPPONENT_DIFFICULTY.normal,
+    decisionInterval: 0.1,
+    maxShotDistance: 460,
+  },
+  match: {
+    goalTarget: 5,
+    timeLimit: 0,
+    readyPause: 1,
+    goalPause: 2,
+    coverClearDelay: 0.6,
+  },
+});
+
 /** Checkpoint 1 defaults, kept as "original defaults" so they can always be restored. */
 export const ORIGINAL_DEFAULTS: Tuning = {
   skating: { acceleration: 900, maxSpeed: 330, friction: 0.9, turnRate: 5, brakeAccel: 1100, boardRestitution: 0.25 },
@@ -97,6 +171,7 @@ export const ORIGINAL_DEFAULTS: Tuning = {
   possession: { pickupRadius: 24, releaseCooldown: 0.35, carryDistance: 20, stickSwingSpeed: 14 },
   ...newInCheckpoint2(),
   visuals: { trailDuration: 0.45, trailMinSpeed: 120 },
+  ...newInRound2(),
 };
 
 /** Jaysen and Sam's playtested configuration from Checkpoint 1. The starting point from Checkpoint 2 on. */
@@ -107,6 +182,7 @@ export const PLAYTESTED_V1: Tuning = {
   possession: { pickupRadius: 37, releaseCooldown: 0.5, carryDistance: 28, stickSwingSpeed: 4 },
   ...newInCheckpoint2(),
   visuals: { trailDuration: 1.01, trailMinSpeed: 45 },
+  ...newInRound2(),
 };
 
 export interface NamedConfig {
@@ -149,6 +225,18 @@ export function currentDifficulty(t: Tuning): Difficulty | 'custom' {
 
 export function applyDifficulty(t: Tuning, d: Difficulty): void {
   Object.assign(t.goalie, GOALIE_DIFFICULTY[d]);
+}
+
+/** Which opponent preset the current AI values match, or 'custom'. */
+export function currentOpponentDifficulty(t: Tuning): Difficulty | 'custom' {
+  for (const [name, p] of Object.entries(OPPONENT_DIFFICULTY) as [Difficulty, Record<string, number>][]) {
+    if (Object.entries(p).every(([k, v]) => (t.ai as Record<string, number>)[k] === v)) return name;
+  }
+  return 'custom';
+}
+
+export function applyOpponentDifficulty(t: Tuning, d: Difficulty): void {
+  Object.assign(t.ai, OPPONENT_DIFFICULTY[d]);
 }
 
 export interface ParamMeta {
@@ -243,6 +331,47 @@ export const TUNING_META: MetaTable = {
     params: {
       trailDuration: p('Puck trail duration', 0, 2, 0.01, 's', 'How long the cheese-scent trail lingers. Cosmetic only.'),
       trailMinSpeed: p('Trail min speed', 0, 600, 5, 'u/s', 'The trail only appears when the loose puck is faster than this. Cosmetic only.'),
+    },
+  },
+  contact: {
+    label: 'Contact and stealing (1v1)',
+    params: {
+      skaterRestitution: p('Skater bump bounce', 0, 1, 0.01, '', 'How much two mice bounce off each other. Bumps alone never change possession.'),
+      catchMaxSpeed: p('Catchable puck speed', 100, 2500, 10, 'u/s', "An opponent's loose puck faster than this bounces off a skater (shot block) instead of being picked up."),
+      shotBlockRestitution: p('Shot block bounce', 0, 1, 0.01, '', 'How lively a puck comes off a blocking skater.'),
+      stealRange: p('Tail-hook reach', 10, 80, 1, 'u', 'During a spin, the puck must come within this distance of the spinning mouse to be hooked.'),
+      stealDuration: p('Spin duration', 0.05, 1, 0.01, 's', 'How long the tail-hook spin lasts (the window in which it can hook the puck).'),
+      stealCooldown: p('Tail-hook cooldown', 0.1, 3, 0.05, 's', 'Time from the start of one spin until the next is allowed. Stops spamming.'),
+      stealMoveFactor: p('Skating while spinning', 0, 1, 0.05, '', 'Share of normal acceleration while spinning. Lower = bigger commitment.'),
+      stealTapSpeed: p('Hook tap speed', 0, 400, 5, 'u/s', 'Speed the hooked puck is tapped toward the stealer.'),
+      possessionProtect: p('Possession protection', 0, 2, 0.05, 's', 'A skater who just gained the puck cannot be stolen from or checked for this long.'),
+      recoveryDelay: p('Recovery delay', 0, 2, 0.05, 's', 'A skater who just lost the puck to a steal or check cannot pick it up again for this long.'),
+      checkEnabled: p('Body checks on (1) / off (0)', 0, 1, 1, '', 'Speed-gated body checks. Off by default for the first 1v1 playtest.'),
+      checkMinSpeed: p('Check speed threshold', 50, 600, 5, 'u/s', "Checker's speed toward the carrier needed to knock the puck loose. Below this it is just a bump."),
+      checkStrength: p('Check strength', 0, 800, 10, 'u/s', 'Extra push given to a checked carrier.'),
+      checkCooldown: p('Check cooldown', 0, 3, 0.05, 's', 'Time before the same skater can land another check.'),
+    },
+  },
+  ai: {
+    label: 'Opponent AI (1v1)',
+    params: {
+      reactionTime: p('Reaction time', 0, 0.6, 0.01, 's', 'The AI sees the puck and the player this far in the past. Part of the difficulty preset.'),
+      decisionInterval: p('Decision interval', 0.02, 0.5, 0.01, 's', 'How often the AI reconsiders what it is doing.'),
+      aimError: p('Aiming error', 0, 0.4, 0.005, 'rad', 'Largest random aim offset on a shot. Part of the difficulty preset.'),
+      decisionNoise: p('Decision noise', 0, 0.5, 0.01, '', 'Random jitter added to behavior scores, so it sometimes picks a worse option. Part of the difficulty preset.'),
+      aggression: p('Aggression', 0, 1, 0.01, '', 'How eagerly the AI challenges for the puck instead of holding a defensive gap. Part of the difficulty preset.'),
+      shootThreshold: p('Shot threshold', 0.05, 1, 0.01, '', 'Minimum shot quality (0 to 1) before the AI shoots. Lower shoots sooner and from worse spots. Part of the difficulty preset.'),
+      maxShotDistance: p('Max shot distance', 150, 900, 10, 'u', 'Beyond this distance from the net the AI rates a shot as worthless.'),
+    },
+  },
+  match: {
+    label: '1v1 match',
+    params: {
+      goalTarget: p('Goals to win', 1, 15, 1, '', 'First team to this many goals wins.'),
+      timeLimit: p('Time limit (0 = off)', 0, 900, 15, 's', 'Optional match clock. If the score is tied when it runs out, next goal wins.'),
+      readyPause: p('Ready pause', 0, 3, 0.1, 's', 'Input is frozen this long at the start and after each goal.'),
+      goalPause: p('Pause after goal', 0.5, 5, 0.1, 's', 'How long the puck sits in the net before the restart.'),
+      coverClearDelay: p('Goalie hold time', 0.1, 3, 0.05, 's', 'How long a goalie holds a covered puck before clearing it to a corner.'),
     },
   },
 };

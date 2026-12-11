@@ -1,4 +1,4 @@
-import { goalLineY, type RinkConfig } from '../config/rink';
+import { goalLineY, type RinkConfig, type RinkEnd } from '../config/rink';
 import type { Vec2 } from '../core/vec2';
 
 /**
@@ -16,6 +16,12 @@ export interface Capsule {
 }
 
 export interface GoalGeometry {
+  /** Which end of the rink this goal is at. */
+  end: RinkEnd;
+  /** Direction from the goal line out into the rink along y: +1 for the top goal, -1 for the bottom goal. */
+  facing: 1 | -1;
+  /** Team that defends this goal (empty string when no team is assigned). */
+  team: string;
   /** y of the goal line. */
   lineY: number;
   /** x of the left and right posts. */
@@ -29,10 +35,13 @@ export interface GoalGeometry {
 }
 
 /**
- * Build the top goal: two posts, side walls, back wall, and an invisible barrier
- * across the mouth that stops skaters (and carried pucks) but not loose pucks.
+ * Build a goal: two posts, side walls, back wall, and an invisible barrier across the
+ * mouth that stops skaters (and carried pucks) but not loose pucks.
+ *
+ * The top goal is built directly; the bottom goal is its mirror image across center ice,
+ * so both ends are guaranteed to be identical.
  */
-export function buildGoal(rink: RinkConfig): GoalGeometry {
+export function buildGoal(rink: RinkConfig, end: RinkEnd = 'top', team = ''): GoalGeometry {
   const g = rink.goal;
   const lineY = goalLineY(rink);
   const leftX = -g.width / 2;
@@ -47,7 +56,42 @@ export function buildGoal(rink: RinkConfig): GoalGeometry {
     net({ x: leftX, y: backY }, { x: rightX, y: backY }),
     { a: { x: leftX, y: lineY }, b: { x: rightX, y: lineY }, radius: 0.5, kind: 'mouth', blocksPuck: false, blocksSkater: true },
   ];
-  return { lineY, leftX, rightX, backY, center: { x: 0, y: lineY }, colliders };
+  const top: GoalGeometry = { end: 'top', facing: 1, team, lineY, leftX, rightX, backY, center: { x: 0, y: lineY }, colliders };
+  return end === 'top' ? top : mirrorGoal(top);
+}
+
+/** Reflect a point across center ice (y -> -y). Applying it twice returns the original exactly. */
+export const mirrorY = (v: Vec2): Vec2 => ({ x: v.x, y: -v.y });
+
+/** The same goal reflected to the other end of the rink. */
+export function mirrorGoal(goal: GoalGeometry): GoalGeometry {
+  return {
+    end: goal.end === 'top' ? 'bottom' : 'top',
+    facing: goal.facing === 1 ? -1 : 1,
+    team: goal.team,
+    lineY: -goal.lineY,
+    leftX: goal.leftX,
+    rightX: goal.rightX,
+    backY: -goal.backY,
+    center: mirrorY(goal.center),
+    colliders: goal.colliders.map((c) => ({ ...c, a: mirrorY(c.a), b: mirrorY(c.b) })),
+  };
+}
+
+const topFrameCache = new WeakMap<GoalGeometry, GoalGeometry>();
+
+/**
+ * The goal as seen in its own "top goal" frame. Logic written for the top goal (the goalie AI)
+ * runs unchanged on the bottom goal by mirroring inputs into this frame and results back out.
+ */
+export function goalFrame(goal: GoalGeometry): GoalGeometry {
+  if (goal.end === 'top') return goal;
+  let f = topFrameCache.get(goal);
+  if (!f) {
+    f = mirrorGoal(goal);
+    topFrameCache.set(goal, f);
+  }
+  return f;
 }
 
 /** Closest point to `p` on segment ab. */

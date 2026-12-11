@@ -1,10 +1,15 @@
-import { copy, distance, normalizeOrZero } from './vec2';
+import { copy, distance, normalizeOrZero, type Vec2 } from './vec2';
 import type { PlayerCommand } from './commands';
 import type { SimEvent } from './events';
 import type { GameState } from './state';
+import { SKATER_NET_RESTITUTION } from '../config/rink';
 import { updateGoalie } from '../ai/goalie';
-import { stepSkater, stepStick } from '../physics/skating';
-import { stepPuck } from '../physics/puck';
+import type { Skater } from '../entities/skater';
+import { bounce, containInRink } from '../physics/boards';
+import { resolveCircleCapsule, resolveCircleCircle } from '../physics/colliders';
+import { resolveSkaterCollisions, resolveSteals, skatingFor, tickContactTimers, tryStartSpin } from '../physics/contact';
+import { stepSkater, stepStick, type SkaterObstacles } from '../physics/skating';
+import { stepPuck, type PuckBody } from '../physics/puck';
 import { releasePuck, shotDirection, updatePossession } from '../physics/possession';
 
 /** A slow puck this close to the goalie (beyond touching) counts as "resting against" him. */
@@ -20,23 +25,28 @@ const CLEAR_SPEED = 420;
  * Advance the whole game by one fixed step.
  *
  * Pure gameplay: no DOM, no drawing, no camera. Takes one command per skater id and
- * returns what happened so presentation and game modes can react.
+ * returns what happened so presentation and game modes can react. Works for any number of
+ * goals, goalies, and skaters; every skater obeys exactly the same rules.
  *
  * Order matters:
- *  1. Shots (release uses positions from the end of last step, matching what the player saw).
- *  2. Skater movement and stick swing (boards, net, goal-mouth barrier, goalie body).
- *  3. Goalie AI (sees the puck as it was before this step's puck movement, then delayed further).
- *  4. Loose puck movement (boards, posts, net, goalie, goal line).
- *  5. Possession: pickups, placing a carried puck, goalie poke-checks.
- *  6. Goalie covering a puck resting against him.
+ *  1. Shots and tail-hook spin starts (positions from the end of last step, matching what the player saw).
+ *  2. Skater movement and stick swing (boards, nets, goal-mouth barriers, goalie bodies).
+ *  3. Skater-to-skater collisions (bumps and, if enabled, body checks).
+ *  4. Goalie AI (sees the puck as it was before this step's puck movement, then delayed further).
+ *  5. Loose puck movement (boards, posts, nets, goalies, shot blocks, goal lines).
+ *  6. Possession: pickups, placing a carried puck, goalie poke-checks.
+ *  7. Tail-hook steals (against the puck where it now sits on the stick).
+ *  8. Goalies covering a puck resting against them.
+ *  9. Contact timers.
  */
 export function step(state: GameState, commands: Record<string, PlayerCommand>, dt: number): SimEvent[] {
   const events: SimEvent[] = [];
-  const { tuning, rink, puck, skaters, goalie, goal } = state;
+  const { tuning, rink, puck, skaters, goalies, goals } = state;
   const gt = tuning.goalie;
+  const ct = tuning.contact;
 
   for (const s of skaters) s.prevPos = copy(s.pos);
-  goalie.prevPos = copy(goalie.pos);
+  for (const g of goalies) g.prevPos = copy(g.pos);
   puck.prevPos = copy(puck.pos);
 
   for (const s of skaters) {
@@ -48,35 +58,83 @@ export function step(state: GameState, commands: Record<string, PlayerCommand>, 
       releasePuck(puck, s, dir, tuning.shooting.shotSpeed, tuning.shooting.momentumInheritance, tuning.possession.releaseCooldown);
       events.push({ type: 'release', skaterId: s.id, pos: copy(puck.pos), speed: Math.hypot(puck.vel.x, puck.vel.y), kind: 'shot' });
     }
+    if (cmd.steal) tryStartSpin(s, puck, ct, events);
   }
 
-  const obstacles = { capsules: goal.colliders, circles: [{ pos: goalie.pos, radius: gt.radius }] };
+  const allColliders = goals.length === 1 ? goals[0].colliders : goals.flatMap((g) => g.colliders);
+  const obstacles: SkaterObstacles = { capsules: allColliders, circles: goalies.map((g) => ({ pos: g.pos, radius: gt.radius })) };
   for (const s of skaters) {
     const cmd = commands[s.id];
-    stepSkater(s, cmd ? cmd.move : { x: 0, y: 0 }, tuning.skating, rink, dt, events, obstacles);
+    stepSkater(s, cmd ? cmd.move : { x: 0, y: 0 }, skatingFor(s, tuning.skating, ct), rink, dt, events, obstacles);
     stepStick(s, tuning.possession.stickSwingSpeed, dt);
   }
+  if (skaters.length > 1) {
+    resolveSkaterCollisions(skaters, puck, ct, events, (s) => settleSkater(s, state, obstacles));
+  }
 
-  updateGoalie(goalie, puck, goal, gt, rink.goal.width, dt);
+  for (const g of goalies) updateGoalie(g, puck, goals[g.goalIndex], gt, rink.goal.width, dt);
 
-  const goalieBody = { pos: goalie.pos, vel: goalie.vel, radius: gt.radius, restitution: gt.restitution };
-  stepPuck(puck, tuning.puck, rink, dt, events, { goal, goalie: goalieBody });
-  updatePossession(puck, skaters, tuning.possession, rink, dt, events, goal.colliders, {
-    pos: goalie.pos,
-    vel: goalie.vel,
-    radius: gt.radius,
-    knockSpeed: gt.knockSpeed,
-  });
+  const goalieBodies: PuckBody[] = goalies.map((g) => ({ id: g.id, pos: g.pos, vel: g.vel, radius: gt.radius, restitution: gt.restitution }));
+  const blockers: PuckBody[] =
+    puck.lastCarrierTeam === null
+      ? []
+      : skaters
+          .filter((s) => s.team !== puck.lastCarrierTeam)
+          .map((s) => ({ id: s.id, pos: s.pos, vel: s.vel, radius: s.radius, restitution: ct.shotBlockRestitution }));
+  stepPuck(puck, tuning.puck, rink, dt, events, { goals, goalies: goalieBodies, blockers, blockMinSpeed: ct.catchMaxSpeed });
 
-  updateCover(state, dt, events);
+  updatePossession(
+    puck,
+    skaters,
+    tuning.possession,
+    rink,
+    dt,
+    events,
+    allColliders,
+    goalies.map((g) => ({ pos: g.pos, vel: g.vel, radius: gt.radius, knockSpeed: gt.knockSpeed, team: g.team })),
+    { catchMaxSpeed: ct.catchMaxSpeed, possessionProtect: ct.possessionProtect },
+  );
+  resolveSteals(skaters, puck, ct, events);
+
+  for (let i = 0; i < goalies.length; i++) updateCover(state, i, dt, events);
+  tickContactTimers(skaters, dt, events);
 
   state.time += dt;
   return events;
 }
 
-/** Count how long a slow loose puck rests against the goalie; cover it when the timer fills. */
-function updateCover(state: GameState, dt: number, events: SimEvent[]): void {
-  const { puck, goalie } = state;
+/** After a skater is pushed by another, keep it out of the boards, nets, and goalies. */
+function settleSkater(s: Skater, state: GameState, obstacles: SkaterObstacles): void {
+  let pos = s.pos;
+  let vel = s.vel;
+  for (const cap of obstacles.capsules) {
+    if (!cap.blocksSkater) continue;
+    const hit = resolveCircleCapsule(pos, s.radius, cap, { x: 0, y: 1 });
+    if (hit.hit) {
+      pos = hit.pos;
+      vel = bounce(vel, hit.normal, SKATER_NET_RESTITUTION, 1).vel;
+    }
+  }
+  for (const c of obstacles.circles) {
+    const hit = resolveCircleCircle(pos, s.radius, c.pos, c.radius);
+    if (hit.hit) {
+      pos = hit.pos;
+      vel = bounce(vel, hit.normal, SKATER_NET_RESTITUTION, 1).vel;
+    }
+  }
+  const contained = containInRink(state.rink, pos, s.radius);
+  if (contained.hit) {
+    pos = contained.pos;
+    vel = bounce(vel, contained.normal, state.tuning.skating.boardRestitution, 1).vel;
+  }
+  s.pos = pos;
+  s.vel = vel;
+}
+
+/** Count how long a slow loose puck rests against a goalie; cover it when the timer fills. */
+function updateCover(state: GameState, index: number, dt: number, events: SimEvent[]): void {
+  const { puck } = state;
+  const goalie = state.goalies[index];
   const gt = state.tuning.goalie;
   if (goalie.coverTimer < 0) {
     goalie.coverTimer = Math.min(0, goalie.coverTimer + dt); // cooldown after a clear
@@ -91,25 +149,31 @@ function updateCover(state: GameState, dt: number, events: SimEvent[]): void {
   goalie.coverTimer = resting ? goalie.coverTimer + dt : 0;
   if (goalie.coverTimer >= gt.coverTime) {
     puck.covered = true;
+    puck.coveredBy = index;
     puck.vel = { x: 0, y: 0 };
     puck.liveShotId = 0;
     goalie.coverTimer = 0;
-    events.push({ type: 'cover', pos: copy(puck.pos) });
+    events.push({ type: 'cover', pos: copy(puck.pos), goalieId: goalie.id });
   }
 }
 
 /**
- * Goalie sweeps a covered puck out toward the near corner (used by Free Practice so play
- * never stalls). Shootout ends the attempt instead.
+ * The covering goalie sweeps the puck out toward a corner so play never stalls.
+ * Free Practice sweeps to the puck's side. The 1v1 match passes `awayFrom` (the nearest
+ * attacker) so the clear goes to the opposite corner (approved Decision 5).
  */
-export function goalieClearPuck(state: GameState): void {
-  const { puck, goalie } = state;
-  const side = puck.pos.x >= goalie.pos.x ? 1 : -1;
-  const dir = normalizeOrZero({ x: side * 0.9, y: 1 });
+export function goalieClearPuck(state: GameState, awayFrom?: Vec2): void {
+  const { puck } = state;
+  const goalie = state.goalies[puck.coveredBy] ?? state.goalies[0];
+  const facing = state.goals[goalie.goalIndex]?.facing ?? 1;
+  const side = awayFrom ? (awayFrom.x >= goalie.pos.x ? -1 : 1) : puck.pos.x >= goalie.pos.x ? 1 : -1;
+  const dir = normalizeOrZero({ x: side * 0.9, y: facing });
   const reach = state.tuning.goalie.radius + puck.radius + 2;
   puck.covered = false;
   puck.pos = { x: goalie.pos.x + dir.x * reach, y: goalie.pos.y + dir.y * reach };
   puck.prevPos = copy(puck.pos);
   puck.vel = { x: dir.x * CLEAR_SPEED, y: dir.y * CLEAR_SPEED };
+  // A clear is nobody's shot: anyone may pick it up.
+  puck.lastCarrierTeam = null;
   goalie.coverTimer = -CLEAR_COVER_COOLDOWN;
 }

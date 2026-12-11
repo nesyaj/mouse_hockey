@@ -2,6 +2,11 @@
   box-sizing: border-box;
 }
 
+/* Controls hidden outside the modes that use them (for example the 1v1 Rival picker). */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
@@ -150,6 +155,7 @@ kbd {
 
 .sb-controls {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   justify-content: center;
   align-items: center;

@@ -23,8 +23,17 @@
       <div class="sb-controls">
         <button id="btn-practice" type="button">Free Practice</button>
         <button id="btn-shootout" type="button">Shootout</button>
+        <button id="btn-match" type="button">1v1</button>
         <label>Goalie
           <select id="sel-difficulty">
+            <option value="easy">Easy</option>
+            <option value="normal">Normal</option>
+            <option value="hard">Hard</option>
+            <option value="custom" disabled>Custom</option>
+          </select>
+        </label>
+        <label id="lbl-opponent">Rival
+          <select id="sel-opponent">
             <option value="easy">Easy</option>
             <option value="normal">Normal</option>
             <option value="hard">Hard</option>
@@ -34,6 +43,7 @@
         <button id="btn-reset" type="button">Reset</button>
       </div>
       <p class="controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> skate &middot; mouse aim &middot; click shoot</p>
+      <p class="controls" id="controls-1v1">Right-click or <kbd>Space</kbd>: tail-hook steal</p>
     </section>
 
     <div id="banner" aria-live="polite"></div>

@@ -1,6 +1,6 @@
-import type { PlayerCommand } from '../core/commands';
-import type { ModeEvent, SimEvent } from '../core/events';
-import type { GameState } from '../core/state';
+import type { Controller, PlayerCommand } from '../core/commands';
+import type { ModeEvent, ModeId, SimEvent } from '../core/events';
+import type { GameState, Layout } from '../core/state';
 
 /** What the scoreboard shows. Modes produce it; the UI just displays it. */
 export interface HudModel {
@@ -13,6 +13,8 @@ export interface HudModel {
   /** Short status such as "Get ready" or "Attempt 3". */
   status: string;
   resetLabel: string;
+  /** Team scores, for modes with two teams. */
+  score?: { home: number; away: number };
 }
 
 /**
@@ -21,10 +23,14 @@ export interface HudModel {
  * same reset helpers every mode shares.
  */
 export interface GameMode {
-  readonly id: 'practice' | 'shootout';
+  readonly id: ModeId;
+  /** Which entities this mode needs on the ice. Defaults to 'single' (one goal, one goalie, one skater). */
+  readonly layout?: Layout;
   start(state: GameState): ModeEvent[];
-  /** Adjust the player's command (for example, freeze input between attempts). */
-  filterCommand(cmd: PlayerCommand): PlayerCommand;
+  /** Adjust a skater's command (for example, freeze input between attempts). Applies to humans and AI alike. */
+  filterCommand(cmd: PlayerCommand, skaterId?: string): PlayerCommand;
+  /** AI controllers this mode puts on the ice (none by default). */
+  controllers?(): Controller[];
   /** React to one simulation step. */
   afterStep(state: GameState, events: SimEvent[], dt: number): ModeEvent[];
   /** The mode's reset button: manual reset in practice, restart in shootout. */

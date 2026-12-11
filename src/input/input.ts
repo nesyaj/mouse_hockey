@@ -16,12 +16,17 @@ export class InputController {
   private pointerCss: Vec2 = { x: 0, y: 0 };
   private pointerSeen = false;
   private shootQueued = false;
+  private stealQueued = false;
 
   constructor(private canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', (e) => {
       if (isTypingTarget(e.target)) return; // let the settings dialog receive W/A/S/D
       if (isMoveKey(e.code)) {
         this.keys.add(e.code);
+        e.preventDefault();
+      } else if (e.code === 'Space') {
+        // Alternate tail-hook key (approved Decision 1). Ignore auto-repeat so holding it does not spam.
+        if (!e.repeat) this.stealQueued = true;
         e.preventDefault();
       }
     });
@@ -32,7 +37,9 @@ export class InputController {
     canvas.addEventListener('pointermove', (e) => this.setPointer(e));
     canvas.addEventListener('pointerdown', (e) => {
       this.setPointer(e);
-      if (e.button === 0) this.shootQueued = true;
+      // Right button (or Ctrl+click on a Mac trackpad) = tail-hook steal; left button = shoot.
+      if (e.button === 2 || (e.button === 0 && e.ctrlKey)) this.stealQueued = true;
+      else if (e.button === 0) this.shootQueued = true;
     });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   }
@@ -50,7 +57,7 @@ export class InputController {
 
   /**
    * Build the command for the next simulation step.
-   * A queued click is consumed by exactly one step, even if several steps run this frame.
+   * A queued click (shoot or steal) is consumed by exactly one step, even if several steps run this frame.
    */
   command(view: ViewTransform, fallbackAim: Vec2): PlayerCommand {
     const move = {
@@ -59,8 +66,10 @@ export class InputController {
     };
     const aim = this.pointerSeen ? screenToWorld(view, this.pointerCss.x, this.pointerCss.y) : fallbackAim;
     const shoot = this.shootQueued;
+    const steal = this.stealQueued;
     this.shootQueued = false;
-    return { move, aim, shoot };
+    this.stealQueued = false;
+    return { move, aim, shoot, steal };
   }
 }
 

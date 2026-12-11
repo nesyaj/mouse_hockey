@@ -20,6 +20,7 @@ export type ShootoutPhase = 'ready' | 'live' | 'result';
  */
 export class Shootout implements GameMode {
   readonly id = 'shootout' as const;
+  readonly layout = 'single' as const;
   stats = emptyStats();
   attempts = 0;
   streak = 0;

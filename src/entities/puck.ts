@@ -15,6 +15,12 @@ export interface Puck {
   shotId: number;
   /** The shot id still "live" for save/goal accounting, or 0. */
   liveShotId: number;
+  /** Last skater to carry the puck (kept after release), or null. */
+  lastCarrierId: string | null;
+  /** Team of the last skater to carry the puck, or null. */
+  lastCarrierTeam: string | null;
+  /** Index (in state.goalies) of the goalie covering the puck, when covered. */
+  coveredBy: number;
 }
 
 export const PUCK_RADIUS = 6;
@@ -30,5 +36,8 @@ export function createPuck(pos: Vec2): Puck {
     covered: false,
     shotId: 0,
     liveShotId: 0,
+    lastCarrierId: null,
+    lastCarrierTeam: null,
+    coveredBy: 0,
   };
 }
