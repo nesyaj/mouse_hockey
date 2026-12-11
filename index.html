@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mouse Hockey</title>
+  </head>
+  <body>
+    <canvas id="game" aria-label="Mouse Hockey rink"></canvas>
+
+    <header id="hud">
+      <h1>Mouse Hockey</h1>
+      <p class="milestone">Round 1, Checkpoint 1: skating and shooting</p>
+      <p class="controls"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> skate &middot; mouse aim &middot; left click shoot</p>
+    </header>
+
+    <dialog id="config-dialog">
+      <form method="dialog">
+        <h2 id="config-title">Tuning configuration</h2>
+        <p id="config-help"></p>
+        <textarea id="config-text" spellcheck="false" rows="18"></textarea>
+        <p id="config-status" role="status"></p>
+        <div class="dialog-buttons">
+          <button type="button" id="config-copy">Copy to clipboard</button>
+          <button type="button" id="config-apply">Apply</button>
+          <button value="close">Close</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,108 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #2a1d14;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: #3b2a1e;
+}
+
+#game {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  cursor: none; /* the game draws its own crosshair */
+}
+
+#hud {
+  position: fixed;
+  top: 12px;
+  left: 14px;
+  padding: 8px 12px;
+  background: rgba(255, 246, 230, 0.88);
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+  user-select: none;
+}
+
+#hud h1 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: 0.04em;
+  color: #8a3a1f;
+}
+
+#hud p {
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 16px;
+  padding: 0 3px;
+  margin-right: 1px;
+  border: 1px solid #b59a7c;
+  border-radius: 3px;
+  background: #fff;
+  font-size: 11px;
+  text-align: center;
+}
+
+#config-dialog {
+  width: min(560px, 92vw);
+  border: none;
+  border-radius: 12px;
+  padding: 18px 20px;
+  background: #fff8ee;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
+}
+
+#config-dialog h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+
+#config-help,
+#config-status {
+  font-size: 13px;
+  margin: 4px 0 8px;
+}
+
+#config-status {
+  min-height: 1.2em;
+  color: #8a3a1f;
+}
+
+#config-text {
+  width: 100%;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  border: 1px solid #c9b294;
+  border-radius: 6px;
+  padding: 8px;
+}
+
+.dialog-buttons {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.dialog-buttons button {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #b59a7c;
+  background: #fff;
+  cursor: pointer;
+}
+
+.lil-gui.root {
+  --width: 300px;
+}
