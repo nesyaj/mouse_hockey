@@ -1,3 +1,4 @@
+![Mouse Hockey](docs/assets/mouse-hockey-banner-v4.png)
 # Mouse Hockey
 
 A top-down arcade hockey game in which miniature mice compete, with complete seriousness, inside a human household.
