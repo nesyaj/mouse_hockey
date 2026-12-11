@@ -27,6 +27,12 @@ export interface PossessionRules {
   catchMaxSpeed?: number;
   /** Seconds a skater's fresh possession is protected from steals and checks. */
   possessionProtect?: number;
+  /**
+   * Round 3 (2v2 only): on an exact distance tie between skaters of different teams, the team
+   * that did not last touch the puck wins; with no last touch, the winner alternates.
+   * Off = Round 2 rule (exact ties keep array order), so 1v1 and the single-skater modes are unchanged.
+   */
+  neutralTies?: boolean;
 }
 
 /**
@@ -60,14 +66,22 @@ export function updatePossession(
     for (const s of skaters) {
       if (s.pickupCooldown > 0) continue;
       const d = distance(s.pos, puck.pos);
-      if (d > tuning.pickupRadius || d >= bestD) continue;
+      if (d > tuning.pickupRadius || d > bestD) continue;
       const opposing = puck.lastCarrierTeam !== null && puck.lastCarrierTeam !== s.team;
       if (opposing && rules.catchMaxSpeed !== undefined && puckSpeed > rules.catchMaxSpeed) continue;
+      if (d === bestD && best) {
+        if (!rules.neutralTies || best.team === s.team) continue; // Round 2 rule: array order
+        if (!tieGoesTo(puck, s, best)) continue;
+      }
       best = s;
       bestD = d;
     }
     if (best) {
       const s = best;
+      const kind = puck.releaseKind;
+      const from = puck.releaseBy;
+      puck.releaseKind = null;
+      puck.releaseBy = null;
       puck.carrierId = s.id;
       puck.liveShotId = 0;
       puck.lastCarrierId = s.id;
@@ -76,6 +90,11 @@ export function updatePossession(
       // Point the stick at where the puck already is so it does not visibly snap.
       s.stickAngle = Math.atan2(puck.pos.y - s.pos.y, puck.pos.x - s.pos.x);
       events?.push({ type: 'pickup', skaterId: s.id, pos: { ...puck.pos } });
+      if (kind === 'pass' && from !== null && from !== s.id) {
+        const passer = skaters.find((k) => k.id === from);
+        const type = passer && passer.team === s.team ? 'passComplete' : 'interception';
+        events?.push({ type, skaterId: s.id, fromId: from, pos: { ...puck.pos } });
+      }
     }
   }
 
@@ -94,6 +113,17 @@ export function updatePossession(
       break;
     }
   }
+}
+
+/** Neutral tie rule (2v2): true if `challenger` should win an exact tie against `current`. */
+function tieGoesTo(puck: Puck, challenger: Skater, current: Skater): boolean {
+  if (puck.lastCarrierTeam !== null) {
+    if (current.team === puck.lastCarrierTeam && challenger.team !== puck.lastCarrierTeam) return true;
+    if (challenger.team === puck.lastCarrierTeam && current.team !== puck.lastCarrierTeam) return false;
+  }
+  // Nobody (or a third team) touched it last: alternate which side wins.
+  const flip = puck.tieBreak++ % 2 === 1;
+  return flip;
 }
 
 /**

@@ -41,7 +41,11 @@ export type LineCategory =
   | 'stealMiss'
   | 'check'
   | 'checked'
-  | 'shotBlock';
+  | 'shotBlock'
+  | 'teamStart'
+  | 'pass'
+  | 'intercepted'
+  | 'interception';
 
 export const GHOST_MOUSE_LINES: Record<LineCategory, { mood: GhostMood; lines: string[] }> = {
   welcome: {
@@ -234,5 +238,25 @@ export const GHOST_MOUSE_LINES: Record<LineCategory, { mood: GhostMood; lines: s
   shotBlock: {
     mood: 'shocked',
     lines: ['Blocked! Took it right in the fur.', 'Shot block! That will leave a mark.'],
+  },
+  teamStart: {
+    mood: 'neutral',
+    lines: [
+      'Two a side! Pass the puck. Hogging it is for cats.',
+      'Teammates! Use them. E to pass, Q to switch.',
+      'Two Beach House, two Rivals. Do try to share.',
+    ],
+  },
+  pass: {
+    mood: 'delighted',
+    lines: ['Tape to tape! Lovely.', 'Now that is teamwork.', 'Pass, catch, menace. Beautiful.'],
+  },
+  intercepted: {
+    mood: 'smug',
+    lines: ['Picked off! Look before you pass.', 'That pass had a Rival written on it.', 'Intercepted. Generous of you.'],
+  },
+  interception: {
+    mood: 'delighted',
+    lines: ['Read it like a cookbook! Intercepted!', 'Stepped right into the lane. Mine now!'],
   },
 };

@@ -1,9 +1,12 @@
+import type { Tuning } from '../config/tuning';
 import type { Controller, PlayerCommand } from '../core/commands';
 import { seededRandom } from '../core/random';
 import { attackGoalOf, ownGoalOf, type GameState } from '../core/state';
 import { distance, normalizeOrZero, type Vec2 } from '../core/vec2';
 import type { Skater } from '../entities/skater';
 import type { GoalGeometry } from '../physics/colliders';
+import { passLeadPoint } from '../physics/passing';
+import type { Role, TeamCoordinator } from './team';
 
 /**
  * Opposing skater AI.
@@ -20,14 +23,44 @@ import type { GoalGeometry } from '../physics/colliders';
  * - Output: a normal PlayerCommand. The AI cannot touch the game state, so it skates, shoots,
  *   and steals under exactly the same rules as the player.
  *
- * Adding teammates later (Round 3) means adding factors (for example "a teammate is closer to
- * the puck") and behaviors (support, pass), not rewiring transitions.
+ * Round 3 (2v2): when given a TeamCoordinator, the AI also reads its team role (carrier, support,
+ * pursuer, cover), adds two behaviors (support, cover), and considers passing while carrying.
+ * Without a coordinator (1v1) it runs exactly the Round 2 logic.
  *
  * Randomness comes from a seeded generator, so a match with the same seed is reproducible.
  */
-export type Behavior = 'chase' | 'attack' | 'defend' | 'challenge' | 'recover' | 'wait';
+export type Behavior = 'chase' | 'attack' | 'defend' | 'challenge' | 'recover' | 'wait' | 'support' | 'cover';
 
-export const BEHAVIORS: Behavior[] = ['chase', 'attack', 'defend', 'challenge', 'recover', 'wait'];
+export const BEHAVIORS: Behavior[] = ['chase', 'attack', 'defend', 'challenge', 'recover', 'wait', 'support', 'cover'];
+
+const zeroScores = (): Record<Behavior, number> => ({ chase: 0, attack: 0, defend: 0, challenge: 0, recover: 0, wait: 0, support: 0, cover: 0 });
+
+/** Round 3: an AI carrier waits this long after gaining the puck before it will pass again (no instant ping-pong). */
+const MIN_CARRY_BEFORE_PASS = 0.35;
+/** Round 3: under pressure the carrier may pass (or shoot) sooner than that. */
+const MIN_CARRY_PRESSURED = 0.12;
+/** Round 3: passes shorter or longer than this are not considered. */
+const PASS_MIN_DISTANCE = 70;
+const PASS_MAX_DISTANCE = 520;
+/** Round 3: the cover skater holds this much farther back than the pursuer's defensive gap. */
+const COVER_EXTRA_DEPTH = 70;
+/** Round 3: stay at least this far from the side boards when picking a support spot. */
+const SUPPORT_BOARD_MARGIN = 45;
+
+export interface SkaterAIOptions {
+  /** Team coordinator (2v2). Omit for 1v1, which keeps the Round 2 logic exactly. */
+  team?: TeamCoordinator;
+  /** Which AI skill values to use. Defaults to `tuning.ai` (the Rival difficulty). */
+  skill?: (t: Tuning) => Tuning['ai'];
+}
+
+/** Another skater as remembered by the AI. */
+interface Seen {
+  id: string;
+  team: string;
+  pos: Vec2;
+  vel: Vec2;
+}
 
 /** Bonus for sticking with the current behavior. */
 const COMMITMENT = 0.1;
@@ -53,6 +86,8 @@ interface Snapshot {
   loose: boolean;
   oppPos: Vec2 | null;
   oppVel: Vec2 | null;
+  /** Round 3: every other skater (delayed like everything else). */
+  others: Seen[];
 }
 
 export interface ShotEvaluation {
@@ -106,7 +141,11 @@ export function evaluateShot(from: Vec2, goal: GoalGeometry, goaliePos: Vec2, go
 
 export class SkaterAI implements Controller {
   behavior: Behavior = 'wait';
-  scores: Record<Behavior, number> = { chase: 0, attack: 0, defend: 0, challenge: 0, recover: 0, wait: 0 };
+  scores: Record<Behavior, number> = zeroScores();
+  /** Round 3: current team role (2v2 only), for the debug overlay. */
+  role: Role | null = null;
+  /** Round 3: last pass evaluation while carrying (for the debug overlay). */
+  lastPass: { value: number; open: number; targetId: string } | null = null;
   /** Last shot evaluation while carrying (for the debug overlay). */
   lastShot: ShotEvaluation | null = null;
   private memory: Snapshot[] = [];
@@ -114,13 +153,29 @@ export class SkaterAI implements Controller {
   private recoverTimer = 0;
   private carryTime = 0;
   private hadPuck = false;
+  /** True while the human drives this skater (the AI only watches). */
+  private watching = false;
+  /** True on the step a decision was made (pass choices are only made on decision ticks). */
+  private decidedThisStep = false;
+  /** This step's delayed view (for the pass decision). */
+  private lastSeen: Snapshot | null = null;
   private rand: () => number;
+  private readonly team?: TeamCoordinator;
+  private readonly skill?: (t: Tuning) => Tuning['ai'];
 
   constructor(
     readonly skaterId: string,
     private readonly seed = 7,
+    opts: SkaterAIOptions = {},
   ) {
     this.rand = seededRandom(seed);
+    this.team = opts.team;
+    this.skill = opts.skill;
+  }
+
+  /** The skill values this AI plays with. */
+  private aiOf(state: Readonly<GameState>): Tuning['ai'] {
+    return this.skill ? this.skill(state.tuning) : state.tuning.ai;
   }
 
   reset(): void {
@@ -131,6 +186,10 @@ export class SkaterAI implements Controller {
     this.carryTime = 0;
     this.hadPuck = false;
     this.lastShot = null;
+    this.lastPass = null;
+    this.role = null;
+    this.watching = false;
+    this.team?.reset();
   }
 
   /** Restart the random sequence (new match), so a match with the same inputs replays exactly. */
@@ -142,8 +201,46 @@ export class SkaterAI implements Controller {
     const me = state.skaters.find((s) => s.id === this.skaterId);
     if (!me) return { move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, shoot: false };
     const opp = nearestOpponent(state, me);
-    const ai = state.tuning.ai;
+    const ai = this.aiOf(state);
 
+    if (this.watching) {
+      // Handing back from the human: decide afresh right away, with no stale plan or timers.
+      this.watching = false;
+      this.behavior = 'wait';
+      this.decisionTimer = 0;
+      this.recoverTimer = 0;
+    }
+    const { seen, hasPuck, possessionChanged } = this.track(state, me, opp, ai, dt);
+    this.lastSeen = seen;
+
+    this.decisionTimer -= dt;
+    this.decidedThisStep = false;
+    if (this.decisionTimer <= 0 || possessionChanged) {
+      if (this.team) this.decideTeam(state, me, seen, hasPuck, ai);
+      else this.decide(state, me, opp, seen, hasPuck);
+      this.decisionTimer = ai.decisionInterval;
+      this.decidedThisStep = true;
+    }
+    return this.act(state, me, opp, seen, hasPuck);
+  }
+
+  /**
+   * Round 3: the human is driving this skater. Keep perception and possession memory current
+   * so the AI can take over smoothly later, but make no decisions and output nothing.
+   */
+  observe(state: Readonly<GameState>, dt: number): void {
+    const me = state.skaters.find((s) => s.id === this.skaterId);
+    if (!me) return;
+    this.watching = true;
+    this.track(state, me, nearestOpponent(state, me), this.aiOf(state), dt);
+    this.behavior = 'wait';
+    this.role = this.team ? this.team.roleOf(state, me.id) : null;
+    this.lastShot = null;
+    this.lastPass = null;
+  }
+
+  /** Perception and possession bookkeeping shared by command() and observe(). */
+  private track(state: Readonly<GameState>, me: Skater, opp: Skater | null, ai: Tuning['ai'], dt: number): { seen: Snapshot; hasPuck: boolean; possessionChanged: boolean } {
     this.remember(state, opp, dt);
     const seen = this.perceive(ai.reactionTime, dt);
 
@@ -154,13 +251,7 @@ export class SkaterAI implements Controller {
     this.hadPuck = hasPuck;
     this.carryTime = hasPuck ? this.carryTime + dt : 0;
     this.recoverTimer = Math.max(0, this.recoverTimer - dt);
-
-    this.decisionTimer -= dt;
-    if (this.decisionTimer <= 0 || possessionChanged) {
-      this.decide(state, me, opp, seen, hasPuck);
-      this.decisionTimer = ai.decisionInterval;
-    }
-    return this.act(state, me, opp, seen, hasPuck);
+    return { seen, hasPuck, possessionChanged };
   }
 
   /** Human-readable state for the debug overlay. */
@@ -169,7 +260,10 @@ export class SkaterAI implements Controller {
       .map((b) => `${b} ${this.scores[b].toFixed(2)}`)
       .join('  ');
     const shot = this.lastShot ? `  shot q ${this.lastShot.quality.toFixed(2)}` : '';
-    return [`rival AI: ${this.behavior}${shot}`, `  ${s}`];
+    if (!this.team) return [`rival AI: ${this.behavior}${shot}`, `  ${s}`];
+    const pass = this.lastPass ? `  pass ${this.lastPass.value.toFixed(2)} open ${this.lastPass.open.toFixed(2)}` : '';
+    const who = this.watching ? 'YOU' : this.behavior;
+    return [`${this.skaterId} [${this.role ?? '-'}] ${who}${shot}${pass}`, ...(this.watching ? [] : [`  ${s}`])];
   }
 
   private remember(state: Readonly<GameState>, opp: Skater | null, dt: number): void {
@@ -181,6 +275,9 @@ export class SkaterAI implements Controller {
       loose: p.carrierId === null && !p.covered && !p.scored,
       oppPos: opp ? { ...opp.pos } : null,
       oppVel: opp ? { ...opp.vel } : null,
+      others: this.team
+        ? state.skaters.filter((k) => k.id !== this.skaterId).map((k) => ({ id: k.id, team: k.team, pos: { ...k.pos }, vel: { ...k.vel } }))
+        : [],
     });
     const keep = Math.ceil(MAX_REACTION / dt) + 2;
     if (this.memory.length > keep) this.memory.splice(0, this.memory.length - keep);
@@ -192,12 +289,12 @@ export class SkaterAI implements Controller {
   }
 
   private decide(state: Readonly<GameState>, me: Skater, opp: Skater | null, seen: Snapshot, hasPuck: boolean): void {
-    const ai = state.tuning.ai;
+    const ai = this.aiOf(state);
     const oppHas = opp !== null && seen.carrierId === opp.id;
     const dMe = distance(me.pos, seen.puckPos);
     const dOpp = seen.oppPos ? distance(seen.oppPos, seen.puckPos) : Infinity;
 
-    const s: Record<Behavior, number> = { chase: 0, attack: 0, defend: 0, challenge: 0, recover: 0, wait: 0 };
+    const s = zeroScores();
     if (hasPuck) {
       s.attack = 1;
     } else if (seen.loose) {
@@ -216,6 +313,11 @@ export class SkaterAI implements Controller {
       s.wait = 0.5; // puck covered or in a net
     }
 
+    this.pick(s, ai);
+  }
+
+  /** Choose the best-scoring behavior with bounded noise and a commitment bonus. */
+  private pick(s: Record<Behavior, number>, ai: Tuning['ai']): void {
     let best: Behavior = 'wait';
     let bestScore = -Infinity;
     for (const b of BEHAVIORS) {
@@ -228,6 +330,62 @@ export class SkaterAI implements Controller {
     }
     this.scores = s;
     this.behavior = best;
+  }
+
+  /**
+   * Round 3 team decision. Same factors as 1v1, reshaped by the team role:
+   *  - a teammate has the puck: support;
+   *  - pursuer: chase / challenge / defend as in 1v1;
+   *  - cover: hold the dangerous space between the puck and our goal; only chase a loose puck
+   *    that is right on top of us.
+   */
+  private decideTeam(state: Readonly<GameState>, me: Skater, seen: Snapshot, hasPuck: boolean, ai: Tuning['ai']): void {
+    const role = this.team!.roleOf(state, me.id);
+    this.role = role;
+    const teamOf = (id: string | null): string | null => (id === null ? null : (state.skaters.find((k) => k.id === id)?.team ?? null));
+    const carrierTeam = teamOf(seen.carrierId);
+    const s = zeroScores();
+    if (hasPuck) {
+      s.attack = 1;
+      this.pick(s, ai);
+      return;
+    }
+    if (carrierTeam === me.team) {
+      s.support = 1;
+      this.pick(s, ai);
+      return;
+    }
+    const dMe = distance(me.pos, seen.puckPos);
+    let dOpp = Infinity;
+    for (const o of seen.others) if (o.team !== me.team) dOpp = Math.min(dOpp, distance(o.pos, seen.puckPos));
+    const carrier = seen.others.find((o) => o.id === seen.carrierId);
+
+    if (seen.loose) {
+      s.chase = 0.5 + 0.4 * clamp01((dOpp - dMe) / 200 + 0.5);
+      s.defend = dMe > dOpp + 150 ? 0.75 : 0.35;
+      if (role === 'cover') {
+        s.chase = dMe < 70 ? 0.9 : s.chase * 0.25;
+        s.defend = 0;
+        s.cover = 0.85;
+      }
+    } else if (carrier) {
+      const exposed = distance(me.pos, seen.puckPos) < distance(me.pos, carrier.pos);
+      s.defend = 0.6;
+      s.challenge = ai.aggression * (1 - clamp01(dMe / 220)) * 1.3 + (exposed ? 0.15 : 0);
+      if (this.recoverTimer > 0) {
+        s.recover = 0.75;
+        s.challenge *= 0.3;
+      }
+      if (role === 'cover') {
+        s.challenge *= 0.2;
+        s.defend = 0;
+        s.recover = 0;
+        s.cover = 0.85;
+      }
+    } else {
+      s.wait = 0.5; // puck covered or in a net
+    }
+    this.pick(s, ai);
   }
 
   private act(state: Readonly<GameState>, me: Skater, opp: Skater | null, seen: Snapshot, hasPuck: boolean): PlayerCommand {
@@ -245,12 +403,27 @@ export class SkaterAI implements Controller {
       case 'chase': {
         const lead = Math.min(0.4, distance(me.pos, seen.puckPos) / 400);
         const target = { x: seen.puckPos.x + seen.puckVel.x * lead, y: seen.puckPos.y + seen.puckVel.y * lead };
-        cmd.move = steer(me, target, maxSpeed, false);
+        cmd.move = steer(me, this.team ? routeAroundNets(state, me, target) : target, maxSpeed, false);
         cmd.aim = attack.center;
         this.lastShot = null;
         return cmd;
       }
+      case 'support': {
+        const carrier = state.skaters.find((k) => k.id === state.puck.carrierId);
+        const target = carrier ? this.supportSpot(state, me, carrier.pos, attack, seen) : gapPoint(own, seen.puckPos);
+        cmd.move = steer(me, target, maxSpeed, true);
+        cmd.aim = carrier ? carrier.pos : seen.puckPos;
+        this.lastShot = null;
+        return cmd;
+      }
+      case 'cover': {
+        cmd.move = steer(me, this.coverSpot(me, own, seen), maxSpeed, true);
+        cmd.aim = seen.puckPos;
+        this.lastShot = null;
+        return cmd;
+      }
       case 'challenge': {
+        if (this.team) return this.challengeTeam(state, me, seen, cmd);
         const leadVel = seen.oppVel ?? { x: 0, y: 0 };
         const target = { x: seen.puckPos.x + leadVel.x * 0.15, y: seen.puckPos.y + leadVel.y * 0.15 };
         cmd.move = steer(me, target, maxSpeed, false);
@@ -265,7 +438,7 @@ export class SkaterAI implements Controller {
       case 'defend':
       case 'recover':
       case 'wait': {
-        const threat = behavior === 'wait' ? { x: seen.puckPos.x * 0.5, y: seen.puckPos.y * 0.5 } : (seen.carrierId && seen.oppPos ? seen.oppPos : seen.puckPos);
+        const threat = behavior === 'wait' ? { x: seen.puckPos.x * 0.5, y: seen.puckPos.y * 0.5 } : this.team ? this.teamThreat(me, seen) : seen.carrierId && seen.oppPos ? seen.oppPos : seen.puckPos;
         cmd.move = steer(me, gapPoint(own, threat), maxSpeed, true);
         cmd.aim = threat;
         this.lastShot = null;
@@ -274,9 +447,103 @@ export class SkaterAI implements Controller {
     }
   }
 
+  /** Round 3: the opposing carrier as we remember them, or the puck. */
+  private teamThreat(me: Skater, seen: Snapshot): Vec2 {
+    const c = seen.others.find((o) => o.id === seen.carrierId);
+    return c && c.team !== me.team ? c.pos : seen.puckPos;
+  }
+
+  /** Round 3 challenge: like 1v1, but against whichever opponent actually carries the puck. */
+  private challengeTeam(state: Readonly<GameState>, me: Skater, seen: Snapshot, cmd: PlayerCommand): PlayerCommand {
+    const seenCarrier = seen.others.find((o) => o.id === seen.carrierId);
+    const leadVel = seenCarrier?.vel ?? { x: 0, y: 0 };
+    const target = { x: seen.puckPos.x + leadVel.x * 0.15, y: seen.puckPos.y + leadVel.y * 0.15 };
+    cmd.move = steer(me, target, state.tuning.skating.maxSpeed, false);
+    cmd.aim = seen.puckPos;
+    const carrier = state.skaters.find((k) => k.id === state.puck.carrierId && k.team !== me.team);
+    const reach = state.tuning.contact.stealRange * 0.9;
+    if (carrier && carrier.protectTimer <= 0 && me.stealCooldown <= 0 && distance(me.pos, target) <= reach) cmd.steal = true;
+    this.lastShot = null;
+    return cmd;
+  }
+
+  /**
+   * Round 3 support spot: beside and a little behind the carrier (a trailer), on the open side,
+   * away from the nearest opponent. Trailing gives a safe passing option and puts this skater
+   * first back on defense after a missed shot.
+   */
+  private supportSpot(state: Readonly<GameState>, me: Skater, carrierPos: Vec2, attack: GoalGeometry, seen: Snapshot): Vec2 {
+    const t = state.tuning.team;
+    const fwdY = -attack.facing; // direction of attack along y
+    const side = Math.abs(carrierPos.x) > 25 ? (carrierPos.x > 0 ? -1 : 1) : me.pos.x >= carrierPos.x ? 1 : -1;
+    const halfW = state.rink.width / 2 - SUPPORT_BOARD_MARGIN;
+    let x = Math.max(-halfW, Math.min(halfW, carrierPos.x + side * t.supportWidth));
+    let y = carrierPos.y - fwdY * t.supportDepth;
+    // Never deeper than the top of the crease area: stay in front of the net, not behind it.
+    const deepest = attack.lineY + attack.facing * 120;
+    if ((y - deepest) * fwdY > 0) y = deepest;
+    // Step away from the nearest opponent so the lane stays open.
+    for (const o of seen.others) {
+      if (o.team === me.team) continue;
+      const d = distance(o.pos, { x, y });
+      if (d < 70 && d > 1e-6) {
+        x += ((x - o.pos.x) / d) * (70 - d);
+        y += ((y - o.pos.y) / d) * (70 - d);
+      }
+    }
+    return { x: Math.max(-halfW, Math.min(halfW, x)), y };
+  }
+
+  /**
+   * Round 3 cover spot: deeper than the pursuer's gap on the line from our goal to the puck,
+   * shaded toward the most dangerous opponent without the puck to guard that passing lane.
+   */
+  private coverSpot(me: Skater, own: GoalGeometry, seen: Snapshot): Vec2 {
+    const onPuck = gapPoint(own, seen.puckPos, DEFENSE_GAP + COVER_EXTRA_DEPTH);
+    let mark: Seen | null = null;
+    let markD = Infinity;
+    for (const o of seen.others) {
+      if (o.team === me.team || o.id === seen.carrierId) continue;
+      const d = distance(o.pos, own.center);
+      if (d < markD) {
+        mark = o;
+        markD = d;
+      }
+    }
+    if (!mark) return onPuck;
+    const onMark = gapPoint(own, mark.pos, 60);
+    return { x: onPuck.x * 0.6 + onMark.x * 0.4, y: onPuck.y * 0.6 + onMark.y * 0.4 };
+  }
+
+  /**
+   * Round 3: should the carrier pass? On decision ticks (every step under pressure), never right after gaining the puck,
+   * and only through a lane that looks open on the (delayed) view of the opponents.
+   */
+  private considerPass(state: Readonly<GameState>, me: Skater, goal: GoalGeometry, myShot: number, pressured: boolean, ai: Tuning['ai']): { to: string; lead: Vec2 } | null {
+    if (!this.team || this.carryTime < (pressured ? MIN_CARRY_PRESSURED : MIN_CARRY_BEFORE_PASS)) return null;
+    if (!this.decidedThisStep && !pressured) return null; // unpressured: think on decision ticks only
+    const seen = this.lastSeen;
+    if (!seen) return null;
+    const opponents = seen.others.filter((o) => o.team !== me.team);
+    const goalie = state.goalies.find((g) => state.goals[g.goalIndex] === goal);
+    let best: { to: string; lead: Vec2; value: number; open: number } | null = null;
+    for (const mate of state.skaters) {
+      if (mate.team !== me.team || mate.id === me.id) continue;
+      const ev = evaluatePass(state, state.puck.pos, mate, opponents, goal, goalie ? goalie.pos : goal.center);
+      if (!best || ev.value > best.value) best = { to: mate.id, lead: ev.lead, value: ev.value, open: ev.open };
+    }
+    if (!best) return null;
+    const p = state.tuning.passing;
+    const value = best.value + p.aiPassBias + (pressured ? 0.25 : 0) + (this.carryTime > 2.5 ? 0.15 : 0);
+    this.lastPass = { value, open: best.open, targetId: best.to };
+    const keep = myShot + (pressured ? 0 : 0.4);
+    const noise = (this.rand() * 2 - 1) * ai.decisionNoise;
+    return best.open >= 0.5 && value + noise > keep + 0.05 ? { to: best.to, lead: best.lead } : null;
+  }
+
   /** Carry toward a shooting spot, avoid the defender, and shoot when the chance is good enough. */
   private attack(state: Readonly<GameState>, me: Skater, opp: Skater | null, goal: GoalGeometry, cmd: PlayerCommand): PlayerCommand {
-    const ai = state.tuning.ai;
+    const ai = this.aiOf(state);
     const puck = state.puck;
     const goalie = state.goalies.find((g) => state.goals[g.goalIndex] === goal);
     const gkPos = goalie ? goalie.pos : goal.center;
@@ -300,10 +567,22 @@ export class SkaterAI implements Controller {
     }
     cmd.move = steer(me, spot, state.tuning.skating.maxSpeed, false);
 
+    // Round 3: a good pass beats carrying or a poor shot.
+    if (this.team && (shot.quality < ai.shootThreshold || pressure)) {
+      const pass = this.considerPass(state, me, goal, shot.quality, pressure, ai);
+      if (pass) {
+        cmd.aim = pass.lead;
+        cmd.pass = true;
+        cmd.passTo = pass.to;
+        return cmd;
+      }
+    }
+
     // Aim (and so the stick and puck) at the chosen target, with bounded error on the shot itself.
     cmd.aim = shot.target;
     const desperate = this.carryTime > 5 && shot.quality > 0.06;
-    const pressured = pressure && shot.quality > 0.18;
+    // In 2v2 a fresh, pressured carrier takes a moment to look for a pass before snapping a shot.
+    const pressured = pressure && shot.quality > 0.18 && (!this.team || this.carryTime >= MIN_CARRY_PRESSURED);
     if (shot.quality >= ai.shootThreshold || desperate || pressured || this.carryTime > 8) {
       const err = (this.rand() * 2 - 1) * ai.aimError;
       const dx = shot.target.x - puck.pos.x;
@@ -331,12 +610,12 @@ function nearestOpponent(state: Readonly<GameState>, me: Skater): Skater | null 
   return best;
 }
 
-/** Defensive spot: on the line from our goal to the threat, `DEFENSE_GAP` short of the threat. */
-export function gapPoint(own: GoalGeometry, threat: Vec2): Vec2 {
+/** Defensive spot: on the line from our goal to the threat, `gap` (default `DEFENSE_GAP`) short of the threat. */
+export function gapPoint(own: GoalGeometry, threat: Vec2, gap = DEFENSE_GAP): Vec2 {
   const dx = threat.x - own.center.x;
   const dy = threat.y - own.center.y;
   const d = Math.hypot(dx, dy) || 1;
-  const depth = Math.max(MIN_DEFENSE_DEPTH, d - DEFENSE_GAP);
+  const depth = Math.max(MIN_DEFENSE_DEPTH, d - gap);
   return { x: own.center.x + (dx / d) * depth, y: own.center.y + (dy / d) * depth };
 }
 
@@ -354,4 +633,67 @@ export function steer(me: Skater, target: Vec2, maxSpeed: number, arrive: boolea
   const want = { x: (dx / d) * speed, y: (dy / d) * speed };
   const steerV = { x: want.x - me.vel.x, y: want.y - me.vel.y };
   return Math.hypot(steerV.x, steerV.y) < 8 ? { x: 0, y: 0 } : steerV;
+}
+
+/** A skater as seen by the pass evaluator. */
+interface LaneObstacle {
+  pos: Vec2;
+}
+
+/**
+ * Round 3: rate a pass from `from` to `mate`.
+ *  - open (0 to 1): can any opponent (or goalie) reach the pass path before the puck does?
+ *    For each opponent, the distance from the path is compared with how far they can skate in
+ *    the time the puck takes to get level with them, plus `passing.aiLaneClearance`.
+ *  - value: open x distance factor x how good a shot the receiver would have.
+ */
+export function evaluatePass(
+  state: Readonly<GameState>,
+  from: Vec2,
+  mate: Skater,
+  opponents: LaneObstacle[],
+  goal: GoalGeometry,
+  goaliePos: Vec2,
+): { open: number; value: number; lead: Vec2; mateShot: number } {
+  const t = state.tuning;
+  const lead = passLeadPoint(from, mate, t.passing.passSpeed, t.passing.maxLeadTime);
+  const dx = lead.x - from.x;
+  const dy = lead.y - from.y;
+  const len = Math.hypot(dx, dy);
+  if (len < PASS_MIN_DISTANCE || len > PASS_MAX_DISTANCE) return { open: 0, value: 0, lead, mateShot: 0 };
+  const ux = dx / len;
+  const uy = dy / len;
+  const clearance = Math.max(1, t.passing.aiLaneClearance);
+  let open = 1;
+  const check = (pos: Vec2, speed: number, body: number): void => {
+    const rx = pos.x - from.x;
+    const ry = pos.y - from.y;
+    const along = Math.max(0, Math.min(len, rx * ux + ry * uy));
+    const px = from.x + ux * along;
+    const py = from.y + uy * along;
+    const off = Math.hypot(pos.x - px, pos.y - py);
+    const reach = body + speed * (along / t.passing.passSpeed) * 0.85;
+    open = Math.min(open, clamp01((off - reach) / clearance));
+  };
+  for (const o of opponents) check(o.pos, t.skating.maxSpeed, t.possession.pickupRadius);
+  check(goaliePos, 0, t.goalie.radius + 6);
+  const distF = clamp01(1 - Math.max(0, len - 300) / 250);
+  const mateShot = evaluateShot(lead, goal, goaliePos, t.goalie.radius, t.ai.maxShotDistance, state.rink.goal.postRadius).quality;
+  return { open, value: open * distF * (0.3 + 0.7 * mateShot), lead, mateShot };
+}
+
+/**
+ * Round 3: a puck behind a net cannot be reached by skating straight at it (the net and the
+ * goal-mouth barrier are in the way). Head for the side of the net first, then go in behind.
+ */
+export function routeAroundNets(state: Readonly<GameState>, me: Skater, target: Vec2): Vec2 {
+  for (const g of state.goals) {
+    const behind = (p: Vec2): boolean => (p.y - g.lineY) * g.facing < 0;
+    if (!behind(target) || behind(me.pos)) continue;
+    const half = state.rink.goal.width / 2;
+    if (Math.abs(target.x) > half + 25 && Math.abs(me.pos.x) > half + 10) continue; // clear path down the side
+    const side = Math.abs(me.pos.x) > 6 ? Math.sign(me.pos.x) : target.x >= 0 ? 1 : -1;
+    return { x: side * (half + me.radius + 24), y: g.lineY - g.facing * 6 };
+  }
+  return target;
 }

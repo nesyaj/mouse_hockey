@@ -14,6 +14,13 @@ export interface PlayerCommand {
   shoot: boolean;
   /** True on the step a tail-hook spin is requested (edge-triggered). Optional; defaults to false. */
   steal?: boolean;
+  /**
+   * True on the step a pass is requested (edge-triggered). Optional; defaults to false.
+   * If `shoot` is also set on the same step, the shot wins and the pass is ignored.
+   */
+  pass?: boolean;
+  /** Skater id to pass to. Omitted = the nearest teammate (the only teammate in 2v2). */
+  passTo?: string;
 }
 
 export const idleCommand = (aim: Vec2): PlayerCommand => ({ move: { x: 0, y: 0 }, aim, shoot: false });

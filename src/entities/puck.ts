@@ -21,6 +21,15 @@ export interface Puck {
   lastCarrierTeam: string | null;
   /** Index (in state.goalies) of the goalie covering the puck, when covered. */
   coveredBy: number;
+  /**
+   * Round 3: how the puck last left a stick ('shot' or 'pass'), cleared on the next pickup.
+   * Lets possession tell a completed pass from an interception.
+   */
+  releaseKind: 'shot' | 'pass' | null;
+  /** Skater who made the last release (for pass events), or null. */
+  releaseBy: string | null;
+  /** Round 3: alternates on each exact pickup tie between teams in 2v2, so neither team is favored. */
+  tieBreak: number;
 }
 
 export const PUCK_RADIUS = 6;
@@ -39,5 +48,8 @@ export function createPuck(pos: Vec2): Puck {
     lastCarrierId: null,
     lastCarrierTeam: null,
     coveredBy: 0,
+    releaseKind: null,
+    releaseBy: null,
+    tieBreak: 0,
   };
 }

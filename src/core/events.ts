@@ -9,7 +9,8 @@ import type { Vec2 } from './vec2';
  */
 export type SimEvent =
   | { type: 'pickup'; skaterId: string; pos: Vec2 }
-  | { type: 'release'; skaterId: string; pos: Vec2; speed: number; kind: 'shot' }
+  /** `kind` separates shots from passes for stats and commentary; passes name their `targetId`. */
+  | { type: 'release'; skaterId: string; pos: Vec2; speed: number; kind: 'shot' | 'pass'; targetId?: string }
   | { type: 'boardHit'; body: 'puck' | 'skater'; id: string; pos: Vec2; impactSpeed: number }
   | { type: 'post'; pos: Vec2; impactSpeed: number }
   | { type: 'netHit'; pos: Vec2; impactSpeed: number }
@@ -24,11 +25,14 @@ export type SimEvent =
   | { type: 'spinStart'; skaterId: string; pos: Vec2 }
   | { type: 'steal'; skaterId: string; victimId: string; pos: Vec2 }
   | { type: 'stealMiss'; skaterId: string; pos: Vec2 }
-  | { type: 'check'; skaterId: string; victimId: string; pos: Vec2; speed: number };
+  | { type: 'check'; skaterId: string; victimId: string; pos: Vec2; speed: number }
+  /** Round 3 passing events. `skaterId` is who collected the pass; `fromId` who made it. */
+  | { type: 'passComplete'; skaterId: string; fromId: string; pos: Vec2 }
+  | { type: 'interception'; skaterId: string; fromId: string; pos: Vec2 };
 
 export type AttemptResult = 'goal' | 'save' | 'miss' | 'time';
 
-export type ModeId = 'practice' | 'shootout' | 'match';
+export type ModeId = 'practice' | 'shootout' | 'match' | 'team';
 
 /** Events produced by game modes (rules layer) rather than physics. */
 export type ModeEvent =
@@ -43,6 +47,8 @@ export type ModeEvent =
   | { type: 'matchGoal'; team: string; home: number; away: number; matchPoint: boolean; tied: boolean; comeback: boolean }
   | { type: 'matchLive' }
   | { type: 'suddenDeath' }
-  | { type: 'matchEnd'; winner: string; home: number; away: number };
+  | { type: 'matchEnd'; winner: string; home: number; away: number }
+  /** Round 3: the human now controls a different skater. */
+  | { type: 'controlSwitch'; from: string; to: string; reason: 'possession' | 'manual' };
 
 export type GameEvent = SimEvent | ModeEvent;

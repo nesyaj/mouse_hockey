@@ -56,21 +56,37 @@ visuals:    trailDuration 1.01, trailMinSpeed 45
 
 Playtested and approved. Pushed to GitHub at commit 42243be.
 
-### Round 2 (1v1), awaiting playtest
+### Round 2 (1v1), Jaysen
 
-Build / commit: branch `round-2-1v1`
+Build / commit: `316ae77` on `round-2-1v1`. Pushed, and merged to `main` through PR #1 (merge commit `6c3a9a1`).
 
-1. Do two-goal play, collisions, and restarts feel right?
-2. Does the tail-hook steal feel intentional and fair? Is the reach readable?
-3. Can you shield the puck from the Rival? Does losing the puck ever feel arbitrary?
-4. Does possession ever ping-pong?
-5. Is the Rival competitive but beatable on Easy, Normal, and Hard?
-6. Does the Rival ever look stuck, silly, or superhuman?
-7. Do shot blocks feel fair?
-8. Try body checks on (Panel > Contact and stealing). Keep, tune, or drop?
-9. Is first to 5 the right length? Should the clock be on?
-10. Are camera and cursor aiming still accurate when defending your own net?
-11. Would we voluntarily play another match?
+Summary of feedback (from the Round 3 handoff):
+
+- Competitive 1v1 is substantially more exciting than the shootout.
+- The Rival skater is very capable.
+- The friendly goalie feels like "Swiss cheese."
+- A missed shot often gives the opponent an immediate breakaway.
+
+Treated as design input for Round 3: the second teammate should provide passing support, defensive cover, and a second line of defense on turnovers. No goalie or physics changes were made to compensate (no hidden advantages for the friendly goalie).
+
+Round 2 questions not answered in the handoff (body checks on or off, match length, clock) remain open; defaults unchanged.
+
+### Round 3 (2v2), awaiting playtest
+
+Build / commit: branch `round-3-2v2`
+
+1. Does passing with **E** feel reliable? Do passes reach a moving teammate?
+2. Do interceptions feel fair (you can see the Rival in the lane)?
+3. Does control moving to the receiver feel natural? Is the camera glide on a switch easy to follow?
+4. Is **Q** switching on defense useful and predictable? Did you ever lose track of which mouse you control?
+5. Does your AI teammate get open for passes without crowding you?
+6. Does your AI teammate defend usefully (stays back, covers the second Rival) when you chase the puck?
+7. Do you still give up breakaways after missing a shot? More or less often than in 1v1?
+8. Do the four skaters ever swarm the puck, get stuck, or look silly?
+9. Are the Rivals competitive at Easy, Normal, and Hard? Is your Normal teammate a good partner at each level?
+10. Does the friendly goalie still feel like Swiss cheese in 2v2?
+11. Are 1v1, Shootout, and Free Practice unchanged?
+12. Would we voluntarily play another 2v2 match?
 
 Settings changed and why:
 

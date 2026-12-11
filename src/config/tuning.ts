@@ -93,6 +93,20 @@ export interface Tuning {
     goalPause: number;
     coverClearDelay: number;
   };
+  /** Round 3: passing (shared by the player and every AI skater). */
+  passing: {
+    passSpeed: number;
+    maxLeadTime: number;
+    aiPassBias: number;
+    aiLaneClearance: number;
+  };
+  /** Round 3: team roles and spacing for AI skaters (2v2). */
+  team: {
+    supportDepth: number;
+    supportWidth: number;
+    roleCommitment: number;
+    roleMargin: number;
+  };
 }
 
 export type TuningGroup = keyof Tuning;
@@ -163,6 +177,22 @@ const newInRound2 = (): Pick<Tuning, 'contact' | 'ai' | 'match'> => ({
   },
 });
 
+/** Round 3 defaults (passing, team) shared by every named configuration. */
+const newInRound3 = (): Pick<Tuning, 'passing' | 'team'> => ({
+  passing: {
+    passSpeed: 600,
+    maxLeadTime: 0.35,
+    aiPassBias: 0.1,
+    aiLaneClearance: 40,
+  },
+  team: {
+    supportDepth: 120,
+    supportWidth: 150,
+    roleCommitment: 0.4,
+    roleMargin: 40,
+  },
+});
+
 /** Checkpoint 1 defaults, kept as "original defaults" so they can always be restored. */
 export const ORIGINAL_DEFAULTS: Tuning = {
   skating: { acceleration: 900, maxSpeed: 330, friction: 0.9, turnRate: 5, brakeAccel: 1100, boardRestitution: 0.25 },
@@ -172,6 +202,7 @@ export const ORIGINAL_DEFAULTS: Tuning = {
   ...newInCheckpoint2(),
   visuals: { trailDuration: 0.45, trailMinSpeed: 120 },
   ...newInRound2(),
+  ...newInRound3(),
 };
 
 /** Jaysen and Sam's playtested configuration from Checkpoint 1. The starting point from Checkpoint 2 on. */
@@ -183,6 +214,7 @@ export const PLAYTESTED_V1: Tuning = {
   ...newInCheckpoint2(),
   visuals: { trailDuration: 1.01, trailMinSpeed: 45 },
   ...newInRound2(),
+  ...newInRound3(),
 };
 
 export interface NamedConfig {
@@ -334,7 +366,7 @@ export const TUNING_META: MetaTable = {
     },
   },
   contact: {
-    label: 'Contact and stealing (1v1)',
+    label: 'Contact and stealing',
     params: {
       skaterRestitution: p('Skater bump bounce', 0, 1, 0.01, '', 'How much two mice bounce off each other. Bumps alone never change possession.'),
       catchMaxSpeed: p('Catchable puck speed', 100, 2500, 10, 'u/s', "An opponent's loose puck faster than this bounces off a skater (shot block) instead of being picked up."),
@@ -353,7 +385,7 @@ export const TUNING_META: MetaTable = {
     },
   },
   ai: {
-    label: 'Opponent AI (1v1)',
+    label: 'Rival AI',
     params: {
       reactionTime: p('Reaction time', 0, 0.6, 0.01, 's', 'The AI sees the puck and the player this far in the past. Part of the difficulty preset.'),
       decisionInterval: p('Decision interval', 0.02, 0.5, 0.01, 's', 'How often the AI reconsiders what it is doing.'),
@@ -365,13 +397,31 @@ export const TUNING_META: MetaTable = {
     },
   },
   match: {
-    label: '1v1 match',
+    label: 'Match (1v1, 2v2)',
     params: {
       goalTarget: p('Goals to win', 1, 15, 1, '', 'First team to this many goals wins.'),
       timeLimit: p('Time limit (0 = off)', 0, 900, 15, 's', 'Optional match clock. If the score is tied when it runs out, next goal wins.'),
       readyPause: p('Ready pause', 0, 3, 0.1, 's', 'Input is frozen this long at the start and after each goal.'),
       goalPause: p('Pause after goal', 0.5, 5, 0.1, 's', 'How long the puck sits in the net before the restart.'),
       coverClearDelay: p('Goalie hold time', 0.1, 3, 0.05, 's', 'How long a goalie holds a covered puck before clearing it to a corner.'),
+    },
+  },
+  passing: {
+    label: 'Passing (2v2)',
+    params: {
+      passSpeed: p('Pass speed', 200, 1500, 10, 'u/s', 'Puck speed of a pass. Keep it below Catchable puck speed (700) so opponents in the lane intercept it instead of deflecting it.'),
+      maxLeadTime: p('Pass lead (max)', 0, 1, 0.01, 's', "Passes aim where a moving teammate will be, up to this far ahead. 0 = aim at the teammate's current spot."),
+      aiPassBias: p('AI pass eagerness', -0.5, 0.5, 0.01, '', 'Added to the value of a pass when an AI carrier compares passing with carrying or shooting. Higher passes more.'),
+      aiLaneClearance: p('AI open-lane clearance', 0, 120, 1, 'u', 'How far opponents must be from the pass path (beyond what they can reach in time) for the AI to call the lane open.'),
+    },
+  },
+  team: {
+    label: 'Team AI (2v2)',
+    params: {
+      supportDepth: p('Support depth', 0, 250, 5, 'u', 'How far behind the puck carrier the support skater trails. Higher = safer against breakaways, fewer forward passing options.'),
+      supportWidth: p('Support width', 60, 260, 5, 'u', 'Sideways spacing between the support skater and the carrier.'),
+      roleCommitment: p('Role commitment', 0, 2, 0.05, 's', 'A teammate must be the better puck chaser for this long before roles swap. Stops flip-flopping.'),
+      roleMargin: p('Role swap margin', 0, 200, 5, 'u', 'How much closer to the puck a teammate must be before taking over the chase.'),
     },
   },
 };
