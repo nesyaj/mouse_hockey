@@ -1,13 +1,23 @@
 import './style.css';
 import { SIM_HZ } from './config/rink';
 import { browserStore, clearSavedTuning, loadTuning, saveTuning } from './config/storage';
-import { DEFAULT_TUNING, applyDifficulty, assignTuning, cloneTuning, currentDifficulty } from './config/tuning';
-import type { GameEvent } from './core/events';
+import {
+  DEFAULT_TUNING,
+  applyDifficulty,
+  applyOpponentDifficulty,
+  assignTuning,
+  cloneTuning,
+  currentDifficulty,
+  currentOpponentDifficulty,
+} from './config/tuning';
+import type { PlayerCommand } from './core/commands';
+import type { GameEvent, ModeId } from './core/events';
 import { FixedStepLoop } from './core/loop';
-import { createGameState, PLAYER_ID } from './core/state';
+import { createGameState, PLAYER_ID, setLayout } from './core/state';
 import { step } from './core/simulation';
 import { InputController } from './input/input';
 import { FreePractice } from './modes/freePractice';
+import { Match } from './modes/match';
 import type { GameMode } from './modes/mode';
 import { Shootout } from './modes/shootout';
 import { Renderer } from './rendering/renderer';
@@ -33,7 +43,8 @@ const loop = new FixedStepLoop(1 / SIM_HZ, 0.25);
 const commentary = new Commentary();
 const refView = new RefereeView(document.getElementById('ref-bubble')!, document.getElementById('ref-portrait') as HTMLCanvasElement);
 
-const modes: Record<'practice' | 'shootout', GameMode> = { practice: new FreePractice(), shootout: new Shootout() };
+const match = new Match(Date.now() % 100000);
+const modes: Record<ModeId, GameMode> = { practice: new FreePractice(), shootout: new Shootout(), match };
 let mode: GameMode = modes.practice;
 
 const debug = { enabled: new URLSearchParams(location.search).has('debug') };
@@ -45,6 +56,7 @@ const panel = createTuningPanel({
   savedOnLoad: loaded.fromStorage,
   onChange: () => {
     hud.setDifficulty(currentDifficulty(tuning));
+    hud.setOpponent(currentOpponentDifficulty(tuning));
     window.clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => saveTuning(store, tuning), 300);
   },
@@ -53,6 +65,7 @@ const panel = createTuningPanel({
     assignTuning(tuning, cloneTuning(DEFAULT_TUNING));
     panel.refresh();
     hud.setDifficulty(currentDifficulty(tuning));
+    hud.setOpponent(currentOpponentDifficulty(tuning));
   },
 });
 
@@ -64,12 +77,19 @@ const hud = new Hud({
     panel.refresh();
     saveTuning(store, tuning);
   },
+  onOpponent: (d) => {
+    applyOpponentDifficulty(tuning, d);
+    panel.refresh();
+    saveTuning(store, tuning);
+  },
 });
 hud.setDifficulty(currentDifficulty(tuning));
+hud.setOpponent(currentOpponentDifficulty(tuning));
 
-function switchMode(m: 'practice' | 'shootout'): void {
+function switchMode(m: ModeId): void {
   mode = modes[m];
   hud.setMode(m);
+  setLayout(state, mode.layout ?? 'single');
   present(mode.start(state));
 }
 
@@ -95,14 +115,18 @@ function frame(now: number): void {
 
   renderer.resize(state);
   renderer.debug = debug.enabled;
+  renderer.debugExtra = debug.enabled && mode === match ? match.ai.debugLines() : [];
 
   // Simulation steps. The cursor is converted to world space with the camera transform
   // of the frame currently on screen, so aim matches what the player sees.
   const steps = loop.advance(frameDt);
+  // Every skater gets its command the same way: human from input, AI from its controller,
+  // and the mode filters both identically.
   for (let i = 0; i < steps; i++) {
     const player = state.skaters.find((s) => s.id === PLAYER_ID)!;
-    const cmd = mode.filterCommand(input.command(renderer.view, player.aim));
-    const simEvents = step(state, { [PLAYER_ID]: cmd }, loop.stepSeconds);
+    const commands: Record<string, PlayerCommand> = { [PLAYER_ID]: mode.filterCommand(input.command(renderer.view, player.aim), PLAYER_ID) };
+    for (const c of mode.controllers?.() ?? []) commands[c.skaterId] = mode.filterCommand(c.command(state, loop.stepSeconds), c.skaterId);
+    const simEvents = step(state, commands, loop.stepSeconds);
     const modeEvents = mode.afterStep(state, simEvents, loop.stepSeconds);
     present([...simEvents, ...modeEvents]);
   }

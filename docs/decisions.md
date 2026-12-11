@@ -31,6 +31,14 @@ Status key: **Approved** (by Jaysen and Sam), **Implemented** (approved and buil
 | D-021 | Game modes are thin rule layers over one shared simulation | Implemented | `src/modes/`. |
 | D-022 | Tuning persists in browser local storage (`mouse-hockey.tuning.v1`) | Implemented | Approved at Checkpoint 2. Saves merge onto current defaults, so new settings appear automatically. |
 | D-023 | Known Git limitation: commits from Claude's environment leave lock files it cannot delete | Documented | Claude does not run git writes; commit commands are provided in each report. |
+| D-024 | Goals and goalies are arrays; `state.goal` / `state.goalie` remain as shorthands for the top goal and goalie | Implemented | Round 2. Index 0 is always the top goal. Lets every Round 1 test run unmodified. |
+| D-025 | Rink layouts per mode (`single`, `versus`) | Implemented | Round 2. Free Practice and Shootout keep the exact Round 1 layout. 2v2/3v3 will be new layouts. |
+| D-026 | Bottom-goal goalie reuses the top-goal AI by mirroring inputs and outputs across center ice | Implemented | Round 2. Exact sign flip; tested to match the top goalie bit for bit. No duplicated AI. |
+| D-027 | `Controller` interface: human input and AI both produce `PlayerCommand`s | Implemented | Round 2. The simulation cannot tell them apart, which guarantees identical rules. |
+| D-028 | Golden-run regression tests recorded on the Round 1 baseline (42243be) | Implemented | Round 2. `tests/golden.test.ts`; scripted Free Practice and Shootout must reproduce exactly. |
+| D-029 | Skater collisions are a symmetric pairwise pass after movement (equal mass) | Implemented | Round 2. Order-independent, momentum-conserving (tested). |
+| D-030 | Opponent AI: utility-scored behaviors with commitment, delayed perception, seeded randomness | Implemented | Round 2. `src/ai/skater.ts`. No ML or search. Reproducible from a seed. |
+| D-031 | Added `resolveJsonModule` to `tsconfig.json` | Implemented | Round 2. So the golden fixture loads as JSON without adding `@types/node`. No new dependencies. |
 
 ## Gameplay
 
@@ -60,3 +68,16 @@ Status key: **Approved** (by Jaysen and Sam), **Implemented** (approved and buil
 | G-022 | Vertical rink, attack toward the top; one goal at the top end only | Implemented | |
 | G-023 | Camera shows 700 u top to bottom (half the rink), shifted 120 u toward the attacking end | Implemented | Tunable. |
 | G-024 | Ghost Mouse appears as a corner portrait with speech bubble, plus a floating figure by the boards | Implemented | Presentation only; never interferes. Lines in `src/content/ghostMouseLines.ts`. |
+| G-025 | Defensive model: passive bumps (never change possession), tail-hook steal (intentional), speed-gated body check | Approved, implemented | Round 2. No randomness in any of them. |
+| G-026 | Tail-hook steal: spin hooks the puck if the puck (not the body) is within reach during the spin | Approved, implemented | Defaults: reach 36 u, spin 0.25 s, cooldown 0.8 s, 45% acceleration while spinning. Shielding the puck defeats it. |
+| G-027 | Anti-oscillation timers: possession protection 0.35 s, recovery delay 0.6 s, steal cooldown 0.8 s | Approved, implemented | Possession changes per second have a hard ceiling (tested). |
+| G-028 | Steal input: right mouse button, Space as alternate (Ctrl+click also works on Mac trackpads) | Approved (Decision 1), implemented | |
+| G-029 | Body checks built but off by default | Approved (Decision 2), implemented | `contact.checkEnabled`. Decide after the first 1v1 playtest. |
+| G-030 | Opposing loose pucks faster than 700 u/s bounce off skaters (shot block) instead of being caught | Approved (Decision 3), implemented | Teammates and the shooter are unaffected, so Free Practice is unchanged. |
+| G-031 | Match start: center faceoff race; after a goal, the conceding team restarts with the puck in its own zone | Approved (Decision 4), implemented | |
+| G-032 | 1v1 goalie cover: hold 0.6 s, then clear to the corner away from the nearest attacker | Approved (Decision 5), implemented | |
+| G-033 | Only the opposing goalie knocks a carried puck loose | Approved (Decision 6), implemented | Revises G-001 for two-goalie play. Free Practice unchanged. |
+| G-034 | Separate difficulty menus: Goalie (applies to both goalies) and Rival (opponent AI) | Approved (Decision 7), implemented | |
+| G-035 | Match format: first to 5; optional time limit (off by default); tie at time = sudden death | Approved (Decision 8), implemented | |
+| G-036 | Nearest skater wins a contested loose puck (ties keep the old order) | Implemented | Round 2. Identical to Round 1 with one skater. |
+| G-037 | Fresh possession shows a pulsing white ring; spins show the tail-sweep and reach circle | Assumption | Placeholder feedback; renderer only. |

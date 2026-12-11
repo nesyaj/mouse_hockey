@@ -10,6 +10,8 @@ export interface PuckSighting {
 export interface Goalie {
   id: string;
   team: string;
+  /** Index (in state.goals) of the goal this goalie defends. */
+  goalIndex: number;
   pos: Vec2;
   prevPos: Vec2;
   vel: Vec2;
@@ -28,10 +30,11 @@ export const GOALIE_ID = 'goalie';
 /** Longest reaction delay the memory must support (matches the slider maximum). */
 export const MAX_REACTION_DELAY = 0.6;
 
-export function createGoalie(home: Vec2): Goalie {
+export function createGoalie(home: Vec2, id = GOALIE_ID, team = 'rugged-rival', goalIndex = 0): Goalie {
   return {
-    id: GOALIE_ID,
-    team: 'rugged-rival',
+    id,
+    team,
+    goalIndex,
     pos: copy(home),
     prevPos: copy(home),
     vel: vec(),

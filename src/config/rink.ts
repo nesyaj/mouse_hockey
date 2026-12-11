@@ -60,6 +60,12 @@ export const DEFAULT_RINK: RinkConfig = {
 /** World y of the attacking goal line (top of the rink). */
 export const goalLineY = (rink: RinkConfig): number => -rink.height / 2 + rink.goalLineOffset;
 
+/** Which end of the rink a goal sits at. The player always attacks the top goal. */
+export type RinkEnd = 'top' | 'bottom';
+
+/** World y of the goal line at either end (the bottom end mirrors the top). */
+export const goalLineYAt = (rink: RinkConfig, end: RinkEnd): number => (end === 'top' ? goalLineY(rink) : -goalLineY(rink));
+
 /** Simulation rate. Fixed by approved decision D-005 (120 Hz). */
 export const SIM_HZ = 120;
 

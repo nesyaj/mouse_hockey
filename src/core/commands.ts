@@ -1,7 +1,8 @@
+import type { GameState } from './state';
 import type { Vec2 } from './vec2';
 
 /**
- * What a controller (human input today, AI or network later) asks a skater to do
+ * What a controller (human input, AI, or network later) asks a skater to do
  * for one simulation step. The simulation only ever sees commands, never raw input.
  */
 export interface PlayerCommand {
@@ -11,6 +12,21 @@ export interface PlayerCommand {
   aim: Vec2;
   /** True on the step a shot is requested (edge-triggered, not held). */
   shoot: boolean;
+  /** True on the step a tail-hook spin is requested (edge-triggered). Optional; defaults to false. */
+  steal?: boolean;
 }
 
 export const idleCommand = (aim: Vec2): PlayerCommand => ({ move: { x: 0, y: 0 }, aim, shoot: false });
+
+/**
+ * Anything that drives a skater by producing one command per simulation step.
+ * The human and the AI both implement this, so the simulation cannot tell them apart
+ * and both are bound by exactly the same rules.
+ */
+export interface Controller {
+  readonly skaterId: string;
+  /** Read the game (never change it) and decide this step's command. */
+  command(state: Readonly<GameState>, dt: number): PlayerCommand;
+  /** Forget any memory (after resets). */
+  reset?(): void;
+}

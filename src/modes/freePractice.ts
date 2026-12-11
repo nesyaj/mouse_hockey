@@ -16,6 +16,7 @@ export const PRACTICE_CLEAR_DELAY = 0.6;
  */
 export class FreePractice implements GameMode {
   readonly id = 'practice' as const;
+  readonly layout = 'single' as const;
   stats = emptyStats();
   private goalTimer: number | null = null;
   private clearTimer: number | null = null;

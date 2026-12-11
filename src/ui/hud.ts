@@ -1,12 +1,14 @@
-import type { GameEvent } from '../core/events';
+import type { GameEvent, ModeId } from '../core/events';
+import { HOME_TEAM, PLAYER_ID } from '../core/state';
 import { TEAM_LOOKS } from '../rendering/mouseSprite';
 import type { HudModel } from '../modes/mode';
 import type { Difficulty } from '../config/tuning';
 
 export interface HudCallbacks {
-  onMode: (mode: 'practice' | 'shootout') => void;
+  onMode: (mode: ModeId) => void;
   onReset: () => void;
   onDifficulty: (d: Difficulty) => void;
+  onOpponent: (d: Difficulty) => void;
 }
 
 /**
@@ -23,7 +25,11 @@ export class Hud {
     reset: byId('btn-reset') as HTMLButtonElement,
     practice: byId('btn-practice') as HTMLButtonElement,
     shootout: byId('btn-shootout') as HTMLButtonElement,
+    match: byId('btn-match') as HTMLButtonElement,
     difficulty: byId('sel-difficulty') as HTMLSelectElement,
+    opponent: byId('sel-opponent') as HTMLSelectElement,
+    opponentLabel: byId('lbl-opponent'),
+    controls1v1: byId('controls-1v1'),
     banner: byId('banner'),
     home: byId('sb-home'),
     away: byId('sb-away'),
@@ -40,6 +46,12 @@ export class Hud {
     };
     this.el.practice.addEventListener('click', blurAfter(() => cb.onMode('practice')));
     this.el.shootout.addEventListener('click', blurAfter(() => cb.onMode('shootout')));
+    this.el.match.addEventListener('click', blurAfter(() => cb.onMode('match')));
+    this.el.opponent.addEventListener('change', () => {
+      const v = this.el.opponent.value;
+      if (v === 'easy' || v === 'normal' || v === 'hard') cb.onOpponent(v);
+      this.el.opponent.blur();
+    });
     this.el.reset.addEventListener('click', blurAfter(cb.onReset));
     this.el.difficulty.addEventListener('change', () => {
       const v = this.el.difficulty.value;
@@ -48,9 +60,16 @@ export class Hud {
     });
   }
 
-  setMode(mode: 'practice' | 'shootout'): void {
+  setMode(mode: ModeId): void {
     this.el.practice.classList.toggle('active', mode === 'practice');
     this.el.shootout.classList.toggle('active', mode === 'shootout');
+    this.el.match.classList.toggle('active', mode === 'match');
+    this.el.opponentLabel.hidden = mode !== 'match';
+    this.el.controls1v1.hidden = mode !== 'match';
+  }
+
+  setOpponent(d: Difficulty | 'custom'): void {
+    this.el.opponent.value = d;
   }
 
   setDifficulty(d: Difficulty | 'custom'): void {
@@ -59,7 +78,7 @@ export class Hud {
 
   update(model: HudModel, dt: number): void {
     // Only touch the DOM when something visible changed.
-    const timer = model.timeLeft === null ? '' : `${Math.max(0, model.timeLeft).toFixed(1)}s`;
+    const timer = model.timeLeft === null ? '' : formatClock(model.timeLeft);
     const key = JSON.stringify([model.title, model.headline, model.stats, model.status, model.resetLabel, timer]);
     if (key !== this.lastKey) {
       this.lastKey = key;
@@ -94,6 +113,11 @@ export class Hud {
         this.banner(text, e.result === 'goal' ? 'goal' : 'other', 1.4);
       } else if (e.type === 'save') this.banner('SAVE!', 'save', 0.9);
       else if (e.type === 'attemptStart') this.banner(`ATTEMPT ${e.attempt}`, 'info', 0.9);
+      else if (e.type === 'matchGoal') this.banner(e.team === HOME_TEAM ? 'GOAL!' : 'RIVALS SCORE', e.team === HOME_TEAM ? 'goal' : 'other', 1.8);
+      else if (e.type === 'matchEnd') this.banner(e.winner === HOME_TEAM ? 'YOU WIN!' : 'RIVALS WIN', e.winner === HOME_TEAM ? 'goal' : 'other', 3);
+      else if (e.type === 'suddenDeath') this.banner('SUDDEN DEATH', 'info', 1.6);
+      else if (e.type === 'matchLive') this.banner('GO!', 'info', 0.6);
+      else if (e.type === 'steal' && e.skaterId === PLAYER_ID) this.banner('HOOKED!', 'save', 0.7);
     }
   }
 
@@ -104,6 +128,14 @@ export class Hud {
     this.el.banner.className = `show ${kind}`;
     this.bannerTimer = seconds;
   }
+}
+
+/** Seconds as "m:ss" from a minute up, otherwise "s.s". */
+export function formatClock(seconds: number): string {
+  const t = Math.max(0, seconds);
+  if (t < 60) return `${t.toFixed(1)}s`;
+  const whole = Math.ceil(t);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 }
 
 function byId(id: string): HTMLElement {

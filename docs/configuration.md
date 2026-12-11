@@ -6,7 +6,7 @@ All gameplay tuning lives in `src/config/tuning.ts`. The live panel edits these 
 
 **Two kinds of friction.** "1/s" values are proportional: each second, speed is multiplied by about `e^(-value)`. "u/s²" values are constant decelerations.
 
-**Named configurations.** *Playtested v1* (Jaysen and Sam's Checkpoint 1 settings) is the default. *Original defaults* (Checkpoint 1 starting values) can be restored at any time. Goalie, shootout, and camera settings are the same in both.
+**Named configurations.** *Playtested v1* (Jaysen and Sam's Checkpoint 1 settings) is the default. *Original defaults* (Checkpoint 1 starting values) can be restored at any time. Goalie, shootout, camera, and all Round 2 (contact, AI, match) settings are the same in both.
 
 ## Skating
 
@@ -92,7 +92,65 @@ All gameplay tuning lives in `src/config/tuning.ts`. The live panel edits these 
 | Hard | 320 u/s | 2600 u/s² | 0.08 s | 11 1/s | 0.3 |
 
 
-The difficulty menu on the scoreboard applies a preset. Changing any of those five goalie sliders by hand shows "Custom".
+The difficulty menu on the scoreboard applies a preset. Changing any of those five goalie sliders by hand shows "Custom". Both goalies in 1v1 use the same goalie settings, so neither side has the better goalie.
+
+## Contact and stealing (1v1)
+
+| Setting | Default | Range | What it does |
+|---|---|---|---|
+| `contact.skaterRestitution` | 0.5 | 0 to 1 | How much two mice bounce off each other. Bumps alone never change possession. |
+| `contact.catchMaxSpeed` | 700 u/s | 100 to 2500 | An opponent's loose puck faster than this bounces off a skater (shot block) instead of being picked up. |
+| `contact.shotBlockRestitution` | 0.3 | 0 to 1 | How lively a puck comes off a blocking skater. |
+| `contact.stealRange` | 36 u | 10 to 80 | During a spin, the puck must come within this distance of the spinning mouse to be hooked. |
+| `contact.stealDuration` | 0.25 s | 0.05 to 1 | How long the tail-hook spin lasts (the window in which it can hook the puck). |
+| `contact.stealCooldown` | 0.8 s | 0.1 to 3 | Time from the start of one spin until the next is allowed. Stops spamming. |
+| `contact.stealMoveFactor` | 0.45 | 0 to 1 | Share of normal acceleration while spinning. Lower = bigger commitment. |
+| `contact.stealTapSpeed` | 120 u/s | 0 to 400 | Speed the hooked puck is tapped toward the stealer. |
+| `contact.possessionProtect` | 0.35 s | 0 to 2 | A skater who just gained the puck cannot be stolen from or checked for this long. |
+| `contact.recoveryDelay` | 0.6 s | 0 to 2 | A skater who just lost the puck to a steal or check cannot pick it up again for this long. |
+| `contact.checkEnabled` | 0 | 0 to 1 | Speed-gated body checks. Off by default for the first 1v1 playtest. |
+| `contact.checkMinSpeed` | 260 u/s | 50 to 600 | Checker's speed toward the carrier needed to knock the puck loose. Below this it is just a bump. |
+| `contact.checkStrength` | 220 u/s | 0 to 800 | Extra push given to a checked carrier. |
+| `contact.checkCooldown` | 1 s | 0 to 3 | Time before the same skater can land another check. |
+
+## Opponent AI (1v1)
+
+| Setting | Default | Range | What it does |
+|---|---|---|---|
+| `ai.reactionTime` | 0.18 s | 0 to 0.6 | The AI sees the puck and the player this far in the past. Part of the difficulty preset. |
+| `ai.decisionInterval` | 0.1 s | 0.02 to 0.5 | How often the AI reconsiders what it is doing. |
+| `ai.aimError` | 0.06 rad | 0 to 0.4 | Largest random aim offset on a shot. Part of the difficulty preset. |
+| `ai.decisionNoise` | 0.08 | 0 to 0.5 | Random jitter added to behavior scores, so it sometimes picks a worse option. Part of the difficulty preset. |
+| `ai.aggression` | 0.55 | 0 to 1 | How eagerly the AI challenges for the puck instead of holding a defensive gap. Part of the difficulty preset. |
+| `ai.shootThreshold` | 0.4 | 0.05 to 1 | Minimum shot quality (0 to 1) before the AI shoots. Lower shoots sooner and from worse spots. Part of the difficulty preset. |
+| `ai.maxShotDistance` | 460 u | 150 to 900 | Beyond this distance from the net the AI rates a shot as worthless. |
+
+## 1v1 match
+
+| Setting | Default | Range | What it does |
+|---|---|---|---|
+| `match.goalTarget` | 5 | 1 to 15 | First team to this many goals wins. |
+| `match.timeLimit` | 0 s | 0 to 900 | Optional match clock. If the score is tied when it runs out, next goal wins. |
+| `match.readyPause` | 1 s | 0 to 3 | Input is frozen this long at the start and after each goal. |
+| `match.goalPause` | 2 s | 0.5 to 5 | How long the puck sits in the net before the restart. |
+| `match.coverClearDelay` | 0.6 s | 0.1 to 3 | How long a goalie holds a covered puck before clearing it to a corner. |
+
+## Opponent difficulty presets (1v1)
+
+| Preset | reactionTime | aimError | decisionNoise | aggression | shootThreshold |
+|---|---|---|---|---|---|
+| Easy | 0.3 | 0.12 | 0.15 | 0.3 | 0.5 |
+| Normal | 0.18 | 0.06 | 0.08 | 0.55 | 0.4 |
+| Hard | 0.1 | 0.03 | 0.04 | 0.8 | 0.32 |
+
+The **Rival** menu (shown in 1v1) applies an opponent preset. Presets only change how the AI thinks (reaction, aim, noise, aggression, shot selection), never physics: the AI skates and shoots under exactly the player's settings. Changing any of those five AI sliders by hand shows "Custom".
+
+**Tuning notes.**
+
+- Stealing feels too easy: lower `contact.stealRange`, raise `contact.stealCooldown`, or lower `contact.stealMoveFactor` (bigger commitment).
+- Possession changes hands too fast: raise `contact.possessionProtect` and `contact.recoveryDelay`.
+- AI shoots from bad spots: raise `ai.shootThreshold`. AI holds the puck too long: lower it.
+- AI too sharp: raise `ai.reactionTime` and `ai.aimError`. Too passive: raise `ai.aggression`.
 
 ## Fixed values (not in the panel)
 
@@ -111,6 +169,9 @@ The difficulty menu on the scoreboard applies a preset. Changing any of those fi
 | Cover rules (contact slack, max puck speed), practice clear speed | `src/core/simulation.ts` | 6 u, 60 u/s, 420 u/s |
 | Shootout ready pause | `src/modes/shootout.ts` | 0.9 s |
 | Practice goal pause, practice clear delay | `src/modes/freePractice.ts` | 1.2 s, 0.6 s |
+| Skater bump event threshold, check puck nudge | `src/physics/contact.ts` | 60 u/s, 120 u/s |
+| AI internals (commitment bonus, recover time, defense gap and depth, shooting depth, pressure radius, steering gain) | `src/ai/skater.ts` | see constants at top of file |
+| 1v1 start and restart spots | `src/core/state.ts` | skaters 126 u from center; restart carrier 329 u into its own half, scorer 60 u from center |
 
 ## Saving and sharing settings
 

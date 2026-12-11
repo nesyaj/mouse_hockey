@@ -1,5 +1,6 @@
 import { GHOST_MOUSE_LINES, type LineCategory } from '../content/ghostMouseLines';
 import type { GameEvent } from '../core/events';
+import { HOME_TEAM, PLAYER_ID } from '../core/state';
 import { seededRandom } from '../core/random';
 import { drawGhostMouse, type GhostMood } from '../rendering/mouseSprite';
 
@@ -17,6 +18,10 @@ const PRIORITY: Record<LineCategory, number> = {
   welcome: 4, practiceStart: 4, shootoutStart: 4,
   attemptStart: 1,
   boardRattle: 0, idle: 0,
+  matchStart: 4, matchWon: 4, matchLost: 4,
+  conceded: 3, matchPoint: 3, comeback: 3, suddenDeath: 3,
+  steal: 2, stolenFrom: 2, check: 2, checked: 2, shotBlock: 2,
+  stealMiss: 1,
 };
 
 export interface Line {
@@ -38,6 +43,7 @@ export class Commentary {
   private rattles = 0;
   private clock = 0;
   private greeted = false;
+  private whiffs = 0;
 
   /** Pick a line, avoiding the one used last time in the same category. */
   pick(category: LineCategory): Line {
@@ -87,7 +93,7 @@ export class Commentary {
           this.greeted = true;
           return 'welcome';
         }
-        return e.mode === 'practice' ? 'practiceStart' : 'shootoutStart';
+        return e.mode === 'practice' ? 'practiceStart' : e.mode === 'shootout' ? 'shootoutStart' : 'matchStart';
       case 'attemptStart':
         return e.attempt > 1 ? 'attemptStart' : null;
       case 'goal':
@@ -107,6 +113,24 @@ export class Commentary {
         return 'post';
       case 'knockLoose':
         return 'pokeCheck';
+      case 'matchGoal':
+        if (e.team !== HOME_TEAM) return e.comeback ? 'comeback' : e.matchPoint ? 'matchPoint' : 'conceded';
+        if (e.comeback) return 'comeback';
+        if (e.matchPoint) return 'matchPoint';
+        return this.lastGoalSpeed > BIG_GOAL_SPEED ? 'bigGoal' : 'goal';
+      case 'matchEnd':
+        return e.winner === HOME_TEAM ? 'matchWon' : 'matchLost';
+      case 'suddenDeath':
+        return 'suddenDeath';
+      case 'steal':
+        return e.skaterId === PLAYER_ID ? 'steal' : e.victimId === PLAYER_ID ? 'stolenFrom' : null;
+      case 'stealMiss':
+        // Only every other whiff by the player, so he does not nag.
+        return e.skaterId === PLAYER_ID && ++this.whiffs % 2 === 0 ? 'stealMiss' : null;
+      case 'check':
+        return e.skaterId === PLAYER_ID ? 'check' : e.victimId === PLAYER_ID ? 'checked' : null;
+      case 'shotBlock':
+        return 'shotBlock';
       case 'boardHit':
         // Only the occasional hard puck rattle, so he does not chatter.
         if (e.body === 'puck' && e.impactSpeed > 900 && ++this.rattles % 4 === 0) return 'boardRattle';

@@ -52,6 +52,28 @@ possession: pickupRadius 37, releaseCooldown 0.50, carryDistance 28, stickSwingS
 visuals:    trailDuration 1.01, trailMinSpeed 45
 ```
 
-### Round 1 complete (shootout), awaiting playtest
+### Round 1 complete (shootout), Jaysen and Sam
 
-(add entry here)
+Playtested and approved. Pushed to GitHub at commit 42243be.
+
+### Round 2 (1v1), awaiting playtest
+
+Build / commit: branch `round-2-1v1`
+
+1. Do two-goal play, collisions, and restarts feel right?
+2. Does the tail-hook steal feel intentional and fair? Is the reach readable?
+3. Can you shield the puck from the Rival? Does losing the puck ever feel arbitrary?
+4. Does possession ever ping-pong?
+5. Is the Rival competitive but beatable on Easy, Normal, and Hard?
+6. Does the Rival ever look stuck, silly, or superhuman?
+7. Do shot blocks feel fair?
+8. Try body checks on (Panel > Contact and stealing). Keep, tune, or drop?
+9. Is first to 5 the right length? Should the clock be on?
+10. Are camera and cursor aiming still accurate when defending your own net?
+11. Would we voluntarily play another match?
+
+Settings changed and why:
+
+Preferred settings (paste export JSON):
+
+Bugs or surprises:

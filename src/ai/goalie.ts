@@ -2,7 +2,7 @@ import type { Tuning } from '../config/tuning';
 import { copy, type Vec2 } from '../core/vec2';
 import { MAX_REACTION_DELAY, type Goalie, type PuckSighting } from '../entities/goalie';
 import type { Puck } from '../entities/puck';
-import type { GoalGeometry } from '../physics/colliders';
+import { goalFrame, mirrorY, type GoalGeometry } from '../physics/colliders';
 
 /**
  * Goalie AI.
@@ -51,6 +51,12 @@ export function goalieZone(goal: GoalGeometry, t: Tuning['goalie']): Triangle {
     b: { x: t.zoneHalfWidth, y: baseY },
     c: { x: 0, y: apexY },
   };
+}
+
+/** The goalie zone in world coordinates for either end (for drawing and tests). */
+export function goalieZoneWorld(goal: GoalGeometry, t: Tuning['goalie']): Triangle {
+  const z = goalieZone(goalFrame(goal), t);
+  return goal.end === 'top' ? z : { a: mirrorY(z.a), b: mirrorY(z.b), c: mirrorY(z.c) };
 }
 
 const cross = (o: Vec2, a: Vec2, b: Vec2): number => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
@@ -133,8 +139,36 @@ export function interceptTarget(seen: PuckSighting, gk: Goalie, goal: GoalGeomet
   return clampToTriangle({ x: seen.pos.x + seen.vel.x * tDepth, y: depthY }, zone);
 }
 
-/** Advance the goalie one step. `puck` is the true puck; the goalie only acts on its delayed memory. */
+/**
+ * Advance the goalie one step. `puck` is the true puck; the goalie only acts on its delayed memory.
+ *
+ * All goalie logic is written for the top goal. A bottom-goal goalie is handled by mirroring
+ * the goalie and puck into the top-goal frame, running the identical logic, and mirroring back.
+ * Mirroring is an exact sign flip, so no precision is lost and both ends behave identically.
+ */
 export function updateGoalie(gk: Goalie, puck: Puck, goal: GoalGeometry, t: Tuning['goalie'], goalWidth: number, dt: number): void {
+  if (goal.end === 'top') {
+    updateGoalieTopFrame(gk, puck, goal, t, goalWidth, dt);
+    return;
+  }
+  mirrorGoalieInPlace(gk);
+  const localPuck = { ...puck, pos: mirrorY(puck.pos), vel: mirrorY(puck.vel) };
+  updateGoalieTopFrame(gk, localPuck, goalFrame(goal), t, goalWidth, dt);
+  mirrorGoalieInPlace(gk);
+}
+
+/** Reflect everything the goalie AI reads or writes across center ice. */
+function mirrorGoalieInPlace(gk: Goalie): void {
+  gk.pos = mirrorY(gk.pos);
+  gk.vel = mirrorY(gk.vel);
+  gk.aimPoint = mirrorY(gk.aimPoint);
+  for (const m of gk.memory) {
+    m.pos = mirrorY(m.pos);
+    m.vel = mirrorY(m.vel);
+  }
+}
+
+function updateGoalieTopFrame(gk: Goalie, puck: Puck, goal: GoalGeometry, t: Tuning['goalie'], goalWidth: number, dt: number): void {
   rememberPuck(gk, puck, dt);
   const zone = goalieZone(goal, t);
   const seen = perceivedPuck(gk, t.reactionDelay, dt);
