@@ -82,6 +82,7 @@ export function updatePossession(
       const from = puck.releaseBy;
       puck.releaseKind = null;
       puck.releaseBy = null;
+      puck.passTargetId = null;
       puck.carrierId = s.id;
       puck.liveShotId = 0;
       puck.lastCarrierId = s.id;

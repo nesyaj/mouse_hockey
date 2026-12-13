@@ -28,6 +28,8 @@ export interface Puck {
   releaseKind: 'shot' | 'pass' | null;
   /** Skater who made the last release (for pass events), or null. */
   releaseBy: string | null;
+  /** Round 4: intended receiver of the pass in flight (cleared with releaseKind). Read by 3v3 team AI. */
+  passTargetId: string | null;
   /** Round 3: alternates on each exact pickup tie between teams in 2v2, so neither team is favored. */
   tieBreak: number;
 }
@@ -50,6 +52,7 @@ export function createPuck(pos: Vec2): Puck {
     coveredBy: 0,
     releaseKind: null,
     releaseBy: null,
+    passTargetId: null,
     tieBreak: 0,
   };
 }

@@ -95,7 +95,7 @@ export class Commentary {
           this.greeted = true;
           return 'welcome';
         }
-        return e.mode === 'practice' ? 'practiceStart' : e.mode === 'shootout' ? 'shootoutStart' : e.mode === 'team' ? 'teamStart' : 'matchStart';
+        return e.mode === 'practice' ? 'practiceStart' : e.mode === 'shootout' ? 'shootoutStart' : e.mode === 'team' || e.mode === 'team3' ? 'teamStart' : 'matchStart';
       case 'attemptStart':
         return e.attempt > 1 ? 'attemptStart' : null;
       case 'goal':

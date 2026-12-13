@@ -18,7 +18,7 @@ export class InputController {
   private pointerSeen = false;
   private shootQueued = false;
   private stealQueued = false;
-  private passQueued = false;
+  private actionQueued = false;
   private switchQueued = false;
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -32,8 +32,8 @@ export class InputController {
         if (!e.repeat) this.stealQueued = true;
         e.preventDefault();
       } else if (e.code === 'KeyE') {
-        // Pass (Round 3). Edge-triggered; auto-repeat ignored.
-        if (!e.repeat) this.passQueued = true;
+        // Round 4 context action: pass when carrying, tail-hook when not (resolved per step in core/control.ts).
+        if (!e.repeat) this.actionQueued = true;
         e.preventDefault();
       } else if (e.code === 'KeyQ') {
         // Switch skater (Round 3). Edge-triggered; auto-repeat ignored.
@@ -78,19 +78,19 @@ export class InputController {
     const aim = this.pointerSeen ? screenToWorld(view, this.pointerCss.x, this.pointerCss.y) : fallbackAim;
     const shoot = this.shootQueued;
     const steal = this.stealQueued;
-    const pass = this.passQueued;
     this.shootQueued = false;
     this.stealQueued = false;
-    this.passQueued = false;
-    return { move, aim, shoot, steal, pass };
+    return { move, aim, shoot, steal };
   }
 
   /** Command plus the team-level switch request for the next step. Each queued key press is consumed by exactly one step. */
   humanInput(view: ViewTransform, fallbackAim: Vec2): HumanInput {
     const cmd = this.command(view, fallbackAim);
     const switchPressed = this.switchQueued;
+    const action = this.actionQueued;
     this.switchQueued = false;
-    return { cmd, switchPressed };
+    this.actionQueued = false;
+    return { cmd, switchPressed, action };
   }
 }
 

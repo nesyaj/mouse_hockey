@@ -6,6 +6,7 @@ import { createGameState, PLAYER_ID, RIVAL_ID, type GameState } from '../src/cor
 import { Match } from '../src/modes/match';
 import { DT, freshTuning } from './helpers';
 import recordedFixture from './fixtures/round2-versus-golden.json';
+import { mathFingerprint } from './goldenUtil';
 
 /**
  * 1v1 golden run: a scripted human against the seeded Rival AI, through the full match rules,
@@ -26,27 +27,6 @@ const FIXTURE_URL = new URL('./fixtures/round2-versus-golden.json', import.meta.
 const env = ((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {});
 const SAMPLE_EVERY = 30;
 
-/**
- * Fingerprint of this machine's floating-point Math results (the functions the simulation uses).
- * Any rounding difference at these sample points changes it.
- */
-export function mathFingerprint(): string {
-  const buf = new DataView(new ArrayBuffer(8));
-  let h = 0x811c9dc5;
-  const mix = (v: number) => {
-    buf.setFloat64(0, v);
-    for (let i = 0; i < 8; i++) h = Math.imul(h ^ buf.getUint8(i), 0x01000193) >>> 0;
-  };
-  for (let i = 0; i < 4000; i++) {
-    const x = (i - 2000) * 0.0157 + 1e-3 * (i % 7);
-    mix(Math.sin(x));
-    mix(Math.cos(x));
-    mix(Math.exp(-Math.abs(x) * 0.37));
-    mix(Math.atan2(x, 1.3 + (i % 11) - 5));
-    mix(Math.hypot(x, 3.7 - (i % 5)));
-  }
-  return h.toString(16).padStart(8, '0');
-}
 
 interface Sample {
   t: number;

@@ -29,11 +29,20 @@ import type { Role, TeamCoordinator } from './team';
  *
  * Randomness comes from a seeded generator, so a match with the same seed is reproducible.
  */
-export type Behavior = 'chase' | 'attack' | 'defend' | 'challenge' | 'recover' | 'wait' | 'support' | 'cover';
+export type Behavior = 'chase' | 'attack' | 'defend' | 'challenge' | 'recover' | 'wait' | 'support' | 'cover' | 'safety' | 'mark';
 
-export const BEHAVIORS: Behavior[] = ['chase', 'attack', 'defend', 'challenge', 'recover', 'wait', 'support', 'cover'];
+/** Order matters for reproducibility: Round 4 behaviors are appended so earlier modes consume randomness identically. */
+export const BEHAVIORS: Behavior[] = ['chase', 'attack', 'defend', 'challenge', 'recover', 'wait', 'support', 'cover', 'safety', 'mark'];
 
-const zeroScores = (): Record<Behavior, number> => ({ chase: 0, attack: 0, defend: 0, challenge: 0, recover: 0, wait: 0, support: 0, cover: 0 });
+const zeroScores = (): Record<Behavior, number> => ({ chase: 0, attack: 0, defend: 0, challenge: 0, recover: 0, wait: 0, support: 0, cover: 0, safety: 0, mark: 0 });
+
+/** Round 4: the 3v3 slot defender stays between these distances from its own goal center. */
+const SLOT_MIN_DEPTH = 70;
+const SLOT_MAX_DEPTH = 170;
+/** Round 4: the 3v3 marker stands this far short of the opponent it marks, on the goal side. */
+const MARK_GAP = 45;
+/** Round 4: the attacking safety never drops deeper than this far in front of its own goal line. */
+const SAFETY_MIN_FROM_OWN_GOAL = 200;
 
 /** Round 3: an AI carrier waits this long after gaining the puck before it will pass again (no instant ping-pong). */
 const MIN_CARRY_BEFORE_PASS = 0.35;
@@ -144,6 +153,8 @@ export class SkaterAI implements Controller {
   scores: Record<Behavior, number> = zeroScores();
   /** Round 3: current team role (2v2 only), for the debug overlay. */
   role: Role | null = null;
+  /** Round 4: the spot this AI is currently heading for (debug overlay). */
+  lastTarget: Vec2 | null = null;
   /** Round 3: last pass evaluation while carrying (for the debug overlay). */
   lastPass: { value: number; open: number; targetId: string } | null = null;
   /** Last shot evaluation while carrying (for the debug overlay). */
@@ -237,6 +248,12 @@ export class SkaterAI implements Controller {
     this.role = this.team ? this.team.roleOf(state, me.id) : null;
     this.lastShot = null;
     this.lastPass = null;
+    this.lastTarget = null;
+  }
+
+  /** True while the human drives this skater. */
+  get humanControlled(): boolean {
+    return this.watching;
   }
 
   /** Perception and possession bookkeeping shared by command() and observe(). */
@@ -350,11 +367,28 @@ export class SkaterAI implements Controller {
       this.pick(s, ai);
       return;
     }
-    if (carrierTeam === me.team) {
-      s.support = 1;
+    const big = teamSize(state, me.team) >= 3;
+    // Round 4 (3v3): our pass is in flight. The receiver goes to meet it; the others keep their
+    // attacking shape instead of switching to defense while the puck is technically loose.
+    const p = state.puck;
+    const ourPassInFlight = big && p.carrierId === null && p.releaseKind === 'pass' && p.passTargetId !== null && teamOf(p.releaseBy) === me.team;
+    if (ourPassInFlight) {
+      if (p.passTargetId === me.id) s.chase = 1;
+      else if (role === 'cover') s.safety = 1;
+      else s.support = 1;
       this.pick(s, ai);
       return;
     }
+    if (carrierTeam === me.team) {
+      // Round 4 (3v3): the cover skater plays safety behind the play; everyone else supports.
+      if (big && role === 'cover') s.safety = 1;
+      else s.support = 1;
+      this.pick(s, ai);
+      return;
+    }
+    // Round 4 (3v3): on defense the support skater marks an opponent instead of joining the chase.
+    const offPuck = role === 'cover' || (big && role === 'support');
+    const markInstead = big && role === 'support';
     const dMe = distance(me.pos, seen.puckPos);
     let dOpp = Infinity;
     for (const o of seen.others) if (o.team !== me.team) dOpp = Math.min(dOpp, distance(o.pos, seen.puckPos));
@@ -363,10 +397,11 @@ export class SkaterAI implements Controller {
     if (seen.loose) {
       s.chase = 0.5 + 0.4 * clamp01((dOpp - dMe) / 200 + 0.5);
       s.defend = dMe > dOpp + 150 ? 0.75 : 0.35;
-      if (role === 'cover') {
+      if (offPuck) {
         s.chase = dMe < 70 ? 0.9 : s.chase * 0.25;
         s.defend = 0;
-        s.cover = 0.85;
+        if (markInstead) s.mark = 0.85;
+        else s.cover = 0.85;
       }
     } else if (carrier) {
       const exposed = distance(me.pos, seen.puckPos) < distance(me.pos, carrier.pos);
@@ -376,11 +411,12 @@ export class SkaterAI implements Controller {
         s.recover = 0.75;
         s.challenge *= 0.3;
       }
-      if (role === 'cover') {
+      if (offPuck) {
         s.challenge *= 0.2;
         s.defend = 0;
         s.recover = 0;
-        s.cover = 0.85;
+        if (markInstead) s.mark = 0.85;
+        else s.cover = 0.85;
       }
     } else {
       s.wait = 0.5; // puck covered or in a net
@@ -403,21 +439,43 @@ export class SkaterAI implements Controller {
       case 'chase': {
         const lead = Math.min(0.4, distance(me.pos, seen.puckPos) / 400);
         const target = { x: seen.puckPos.x + seen.puckVel.x * lead, y: seen.puckPos.y + seen.puckVel.y * lead };
-        cmd.move = steer(me, this.team ? routeAroundNets(state, me, target) : target, maxSpeed, false);
+        const route = teamSize(state, me.team) >= 3 ? routeAroundNets3(state, me, target) : this.team ? routeAroundNets(state, me, target) : target;
+        cmd.move = steer(me, route, maxSpeed, false);
         cmd.aim = attack.center;
         this.lastShot = null;
         return cmd;
       }
       case 'support': {
-        const carrier = state.skaters.find((k) => k.id === state.puck.carrierId);
-        const target = carrier ? this.supportSpot(state, me, carrier.pos, attack, seen) : gapPoint(own, seen.puckPos);
+        const carrier = state.skaters.find((k) => k.id === (state.puck.carrierId ?? (teamSize(state, me.team) >= 3 ? state.puck.passTargetId : null)));
+        let target = carrier ? this.supportSpot(state, me, carrier.pos, attack, seen) : gapPoint(own, seen.puckPos);
+        if (teamSize(state, me.team) >= 3) target = spaced(state, me, target);
+        this.lastTarget = target;
         cmd.move = steer(me, target, maxSpeed, true);
         cmd.aim = carrier ? carrier.pos : seen.puckPos;
         this.lastShot = null;
         return cmd;
       }
       case 'cover': {
-        cmd.move = steer(me, this.coverSpot(me, own, seen), maxSpeed, true);
+        const target = teamSize(state, me.team) >= 3 ? spaced(state, me, slotSpot(own, seen.puckPos)) : this.coverSpot(me, own, seen);
+        this.lastTarget = target;
+        cmd.move = steer(me, target, maxSpeed, true);
+        cmd.aim = seen.puckPos;
+        this.lastShot = null;
+        return cmd;
+      }
+      case 'safety': {
+        const carrier = state.skaters.find((k) => k.id === (state.puck.carrierId ?? state.puck.passTargetId));
+        const target = spaced(state, me, safetySpot(state, carrier ? carrier.pos : seen.puckPos, attack, own));
+        this.lastTarget = target;
+        cmd.move = steer(me, target, maxSpeed, true);
+        cmd.aim = carrier ? carrier.pos : seen.puckPos;
+        this.lastShot = null;
+        return cmd;
+      }
+      case 'mark': {
+        const target = spaced(state, me, markSpot(me, own, seen));
+        this.lastTarget = target;
+        cmd.move = steer(me, target, maxSpeed, true);
         cmd.aim = seen.puckPos;
         this.lastShot = null;
         return cmd;
@@ -458,7 +516,7 @@ export class SkaterAI implements Controller {
     const seenCarrier = seen.others.find((o) => o.id === seen.carrierId);
     const leadVel = seenCarrier?.vel ?? { x: 0, y: 0 };
     const target = { x: seen.puckPos.x + leadVel.x * 0.15, y: seen.puckPos.y + leadVel.y * 0.15 };
-    cmd.move = steer(me, target, state.tuning.skating.maxSpeed, false);
+    cmd.move = steer(me, teamSize(state, me.team) >= 3 ? routeAroundNets3(state, me, target) : target, state.tuning.skating.maxSpeed, false);
     cmd.aim = seen.puckPos;
     const carrier = state.skaters.find((k) => k.id === state.puck.carrierId && k.team !== me.team);
     const reach = state.tuning.contact.stealRange * 0.9;
@@ -565,7 +623,8 @@ export class SkaterAI implements Controller {
         spot = { x: me.pos.x + (toSpot.x + -toSpot.y * dodge * 1.4) * 120, y: me.pos.y + (toSpot.y + toSpot.x * dodge * 1.4) * 120 };
       }
     }
-    cmd.move = steer(me, spot, state.tuning.skating.maxSpeed, false);
+    // Round 4 (3v3): a carrier behind a net goes around it instead of pressing into the back of it.
+    cmd.move = steer(me, this.team && teamSize(state, me.team) >= 3 ? routeAroundNets3(state, me, spot) : spot, state.tuning.skating.maxSpeed, false);
 
     // Round 3: a good pass beats carrying or a poor shot.
     if (this.team && (shot.quality < ai.shootThreshold || pressure)) {
@@ -694,6 +753,118 @@ export function routeAroundNets(state: Readonly<GameState>, me: Skater, target: 
     if (Math.abs(target.x) > half + 25 && Math.abs(me.pos.x) > half + 10) continue; // clear path down the side
     const side = Math.abs(me.pos.x) > 6 ? Math.sign(me.pos.x) : target.x >= 0 ? 1 : -1;
     return { x: side * (half + me.radius + 24), y: g.lineY - g.facing * 6 };
+  }
+  return target;
+}
+
+/** Round 4: number of skaters on a team. */
+function teamSize(state: Readonly<GameState>, team: string): number {
+  let n = 0;
+  for (const k of state.skaters) if (k.team === team) n++;
+  return n;
+}
+
+/**
+ * Round 4 (3v3) slot defender: on the line from our goal toward the puck, close to the net
+ * (between SLOT_MIN_DEPTH and SLOT_MAX_DEPTH out), so it guards the most dangerous space.
+ */
+export function slotSpot(own: GoalGeometry, puck: Vec2): Vec2 {
+  const dx = puck.x - own.center.x;
+  const dy = puck.y - own.center.y;
+  const d = Math.hypot(dx, dy) || 1;
+  const depth = Math.max(SLOT_MIN_DEPTH, Math.min(SLOT_MAX_DEPTH, d * 0.35));
+  return { x: own.center.x + (dx / d) * depth, y: own.center.y + (dy / d) * depth };
+}
+
+/**
+ * Round 4 (3v3) marker: goal-side of the most dangerous opponent without the puck (the one
+ * nearest our goal). Falls back to the slot if there is nobody to mark.
+ */
+function markSpot(me: Skater, own: GoalGeometry, seen: Snapshot): Vec2 {
+  let mark: Seen | null = null;
+  let markD = Infinity;
+  for (const o of seen.others) {
+    if (o.team === me.team || o.id === seen.carrierId) continue;
+    const d = distance(o.pos, own.center);
+    if (d < markD) {
+      mark = o;
+      markD = d;
+    }
+  }
+  return mark ? gapPoint(own, mark.pos, MARK_GAP) : slotSpot(own, seen.puckPos);
+}
+
+/**
+ * Round 4 (3v3) attacking safety: central and `team.coverDepth` behind the carrier, never past
+ * the attacking blue line and never deeper than SAFETY_MIN_FROM_OWN_GOAL in front of our own goal.
+ * It is the outlet of last resort and the first one back after a turnover.
+ */
+export function safetySpot(state: Readonly<GameState>, carrierPos: Vec2, attack: GoalGeometry, own: GoalGeometry): Vec2 {
+  const fwdY = -attack.facing; // direction of attack along y
+  const blue = state.rink.blueLineOffset;
+  let y = carrierPos.y - fwdY * state.tuning.team.coverDepth;
+  if (y * fwdY > blue) y = fwdY * blue; // not past the attacking blue line
+  const deepest = own.lineY + own.facing * SAFETY_MIN_FROM_OWN_GOAL;
+  if ((y - deepest) * fwdY < 0) y = deepest;
+  return { x: carrierPos.x * 0.25, y };
+}
+
+/**
+ * Round 4 (3v3): nudge a target away from teammates (actual positions) so no two AI skaters
+ * stand within `team.minSpacing` of each other, and keep it inside the rink.
+ */
+export function spaced(state: Readonly<GameState>, me: Skater, target: Vec2): Vec2 {
+  const min = state.tuning.team.minSpacing;
+  let { x, y } = target;
+  for (const k of state.skaters) {
+    if (k.team !== me.team || k.id === me.id) continue;
+    const dx = x - k.pos.x;
+    const dy = y - k.pos.y;
+    const d = Math.hypot(dx, dy);
+    if (d >= min) continue;
+    if (d < 1e-6) {
+      x += min;
+      continue;
+    }
+    x = k.pos.x + (dx / d) * min;
+    y = k.pos.y + (dy / d) * min;
+  }
+  const halfW = state.rink.width / 2 - SUPPORT_BOARD_MARGIN;
+  const halfH = state.rink.height / 2 - SUPPORT_BOARD_MARGIN;
+  return { x: Math.max(-halfW, Math.min(halfW, x)), y: Math.max(-halfH, Math.min(halfH, y)) };
+}
+
+/**
+ * Round 4 (3v3) net routing, both directions. Skating straight between the front of a net and
+ * the space behind it runs into the net, so go via two corner waypoints on one side:
+ *   W1 beside the post, just in front of the goal line;  W2 beside the back corner, behind the net.
+ * Going in (target behind, me in front): W1, then W2 if the target is behind the net itself, then the target.
+ * Coming out (me behind, target in front): W2 if I am behind the net itself, then W1, then the target.
+ * The side is the one the behind-the-line point is on (or my side if it is dead centre).
+ * Found by the 3v3 soak: a puck behind the net produced a stall and a steal ping-pong between two
+ * mice pinned against the end boards. Two-skater teams keep the Round 3 routing unchanged.
+ */
+export function routeAroundNets3(state: Readonly<GameState>, me: Skater, target: Vec2): Vec2 {
+  const half = state.rink.goal.width / 2;
+  const clearX = half + me.radius + 12;
+  for (const g of state.goals) {
+    const behind = (p: Vec2): boolean => (p.y - g.lineY) * g.facing < 0;
+    const tb = behind(target);
+    const mb = behind(me.pos);
+    if (tb === mb) continue;
+    const p = tb ? target : me.pos;
+    const other = tb ? me.pos : target;
+    const side = Math.abs(p.x) > half ? Math.sign(p.x) : Math.abs(other.x) > 6 ? Math.sign(other.x) : 1;
+    const w1 = { x: side * clearX, y: g.lineY + g.facing * 12 };
+    const w2 = { x: side * clearX, y: g.backY - g.facing * (me.radius + 8) };
+    const meWide = me.pos.x * side >= clearX - 6;
+    if (tb) {
+      if (!meWide) return w1;
+      return Math.abs(target.x) < clearX ? w2 : target;
+    }
+    // Coming out from behind the line.
+    if (!meWide && Math.abs(me.pos.x) < clearX) return w2;
+    return w1;
   }
   return target;
 }

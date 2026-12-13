@@ -6,7 +6,7 @@ All gameplay tuning lives in `src/config/tuning.ts`. The live panel edits these 
 
 **Two kinds of friction.** "1/s" values are proportional: each second, speed is multiplied by about `e^(-value)`. "u/s²" values are constant decelerations.
 
-**Named configurations.** *Playtested v1* (Jaysen and Sam's Checkpoint 1 settings) is the default. *Original defaults* (Checkpoint 1 starting values) can be restored at any time. Goalie, shootout, camera, all Round 2 (contact, AI, match), and all Round 3 (passing, team) settings are the same in both.
+**Named configurations.** *Playtested v1* (Jaysen and Sam's Checkpoint 1 settings) is the default. *Original defaults* (Checkpoint 1 starting values) can be restored at any time. Goalie, shootout, camera, all Round 2 (contact, AI, match), and all Round 3 and Round 4 (passing, team) settings are the same in both.
 
 ## Skating
 
@@ -152,7 +152,7 @@ The **Rival** menu (shown in 1v1 and 2v2) applies an opponent preset. In 2v2 it 
 - AI shoots from bad spots: raise `ai.shootThreshold`. AI holds the puck too long: lower it.
 - AI too sharp: raise `ai.reactionTime` and `ai.aimError`. Too passive: raise `ai.aggression`.
 
-## Passing (2v2)
+## Passing (2v2, 3v3)
 
 | Setting | Default | Range | What it does |
 |---|---|---|---|
@@ -160,17 +160,21 @@ The **Rival** menu (shown in 1v1 and 2v2) applies an opponent preset. In 2v2 it 
 | `passing.maxLeadTime` | 0.35 s | 0 to 1 | Passes aim where a moving teammate will be, up to this far ahead. 0 = aim at the teammate's current spot. |
 | `passing.aiPassBias` | 0.1 | -0.5 to 0.5 | Added to the value of a pass when an AI carrier compares passing with carrying or shooting. Higher passes more. |
 | `passing.aiLaneClearance` | 40 u | 0 to 120 | How far opponents must be from the pass path (beyond what they can reach in time) for the AI to call the lane open. |
+| `passing.aimConeDegrees` | 60° | 10 to 120 | Round 4. Your pass (E) goes to the closest teammate within this many degrees either side of where you aim. Nobody inside: no pass. |
+| `passing.maxRange` | 520 u | 150 to 900 | Round 4. Teammates farther than this are never targeted by your pass. |
 
 Pass speed is the puck's actual speed. The release is solved so the passer's own momentum does not bend the pass or push it over the shot-block threshold. Passes use the same release path, post-release cooldown, and pickup rules as shots.
 
-## Team AI (2v2)
+## Team AI (2v2, 3v3)
 
 | Setting | Default | Range | What it does |
 |---|---|---|---|
 | `team.supportDepth` | 120 u | 0 to 250 | How far behind the puck carrier the support skater trails. Higher = safer against breakaways, fewer forward passing options. |
 | `team.supportWidth` | 150 u | 60 to 260 | Sideways spacing between the support skater and the carrier. |
 | `team.roleCommitment` | 0.4 s | 0 to 2 | A teammate must be the better puck chaser for this long before roles swap. Stops flip-flopping. |
-| `team.roleMargin` | 40 u | 0 to 200 | How much closer to the puck a teammate must be before taking over the chase. |
+| `team.roleMargin` | 40 u | 0 to 200 | How much closer to the puck a teammate must be before taking over the chase (in 3v3, also how much deeper a teammate must be to take over cover). |
+| `team.minSpacing` | 110 u | 40 to 250 | Round 4 (3v3). AI teammates nudge their spots apart to stay at least this far from each other. |
+| `team.coverDepth` | 260 u | 100 to 450 | Round 4 (3v3). When attacking, how far behind the carrier the cover skater hangs back as the safety (never past the attacking blue line). |
 
 **Tuning notes.**
 
@@ -178,6 +182,8 @@ Pass speed is the puck's actual speed. The release is solved so the passer's own
 - AI passes too much or too little: adjust `passing.aiPassBias`.
 - Breakaways against after a missed shot: raise `team.supportDepth`.
 - Teammates swapping who chases too often: raise `team.roleCommitment` or `team.roleMargin`. Too slow to react: lower them.
+- Your passes feel too picky (E does nothing when you expect a pass): widen `passing.aimConeDegrees`. Passes go to the "wrong" teammate: narrow it.
+- 3v3 teammates bunch up: raise `team.minSpacing`. Breakaways against after a turnover: raise `team.coverDepth` (safety hangs farther back).
 
 ## Fixed values (not in the panel)
 
@@ -202,6 +208,9 @@ Pass speed is the puck's actual speed. The release is solved so the passer's own
 | 2v2 slots (`team2Slots`) | `src/core/state.ts` | faceoff (0, 126) and (-110, 301); conceding (0, 329) with puck and (120, 420); scoring (0, 60) and (-120, 168). Home values shown; rivals are the mirror (y flipped). |
 | Team AI internals (pass min/max distance, minimum carry before passing, cover extra depth, support board margin) | `src/ai/skater.ts` | 70 / 520 u, 0.35 s (0.12 s under pressure), 70 u, 45 u |
 | Role look-ahead (seconds of puck motion used to pick the chaser) | `src/ai/team.ts` | 0.3 s |
+| 3v3 slots (`team3Slots`) | `src/core/state.ts` | faceoff (0, 126), (-150, 231), (110, 329); conceding (0, 329) with puck, (-150, 378), (150, 441); scoring (0, 60), (-140, 154), (140, 203). Home values; rivals are the mirror. |
+| 3v3 AI spots (slot depth range, marker gap, safety minimum distance from own goal line) | `src/ai/skater.ts` | 70 to 170 u, 45 u, 200 u |
+| Body facing (turn time constant, max turn rate, cursor dead zone) | `src/rendering/mouseSprite.ts` | 0.05 s, 25 rad/s, 6 u. Presentation only. |
 
 ## Saving and sharing settings
 

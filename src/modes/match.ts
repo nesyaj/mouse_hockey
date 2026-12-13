@@ -4,7 +4,7 @@ import { OPPONENT_DIFFICULTY } from '../config/tuning';
 import type { Controller, PlayerCommand } from '../core/commands';
 import type { ModeEvent, ModeId, SimEvent } from '../core/events';
 import { goalieClearPuck } from '../core/simulation';
-import { AWAY_TEAM, HOME_TEAM, resetPositions, restartWithPossession, RIVAL_ID, setLayout, TEAM2_IDS, type GameState } from '../core/state';
+import { AWAY_TEAM, HOME_TEAM, resetPositions, restartWithPossession, RIVAL_ID, setLayout, teamIds, type GameState, type TeamLayout } from '../core/state';
 import { distance } from '../core/vec2';
 import { TEAM_NAMES } from '../content/teams';
 import { pct, type GameMode, type HudModel } from './mode';
@@ -26,8 +26,8 @@ interface TeamStats {
 const emptyTeam = (): TeamStats => ({ shots: 0, steals: 0, checks: 0, blocks: 0, possession: 0, passes: 0, completions: 0, interceptions: 0 });
 
 export interface MatchOptions {
-  /** 'versus' = 1v1 (default), 'team2' = 2v2. */
-  layout?: 'versus' | 'team2';
+  /** 'versus' = 1v1 (default), 'team2' = 2v2, 'team3' = 3v3. */
+  layout?: 'versus' | TeamLayout;
 }
 
 /**
@@ -53,7 +53,7 @@ export interface MatchOptions {
  */
 export class Match implements GameMode {
   readonly id: ModeId;
-  readonly layout: 'versus' | 'team2';
+  readonly layout: 'versus' | TeamLayout;
   /** Every AI controller in this match, in roster order. */
   readonly ais: SkaterAI[];
   private readonly coordinators: TeamCoordinator[] = [];
@@ -72,7 +72,7 @@ export class Match implements GameMode {
 
   constructor(aiSeed = 7, opts: MatchOptions = {}) {
     this.layout = opts.layout ?? 'versus';
-    this.id = this.layout === 'team2' ? 'team' : 'match';
+    this.id = this.layout === 'team2' ? 'team' : this.layout === 'team3' ? 'team3' : 'match';
     if (this.layout === 'versus') {
       this.ais = [new SkaterAI(RIVAL_ID, aiSeed)];
     } else {
@@ -80,9 +80,10 @@ export class Match implements GameMode {
       const away = new TeamCoordinator(AWAY_TEAM);
       this.coordinators.push(home, away);
       const teammateSkill = (t: GameState['tuning']) => ({ ...t.ai, ...OPPONENT_DIFFICULTY.normal });
+      const ids = teamIds(this.layout);
       this.ais = [
-        ...TEAM2_IDS.home.map((id, i) => new SkaterAI(id, aiSeed + 101 + i, { team: home, skill: teammateSkill })),
-        ...TEAM2_IDS.away.map((id, i) => new SkaterAI(id, aiSeed + i * 37, { team: away })),
+        ...ids.home.map((id, i) => new SkaterAI(id, aiSeed + 101 + i, { team: home, skill: teammateSkill })),
+        ...ids.away.map((id, i) => new SkaterAI(id, aiSeed + i * 37, { team: away })),
       ];
     }
   }
@@ -96,10 +97,20 @@ export class Match implements GameMode {
     return this.ais;
   }
 
+  /** Round 4 debug markers: each skater's role and behavior, and the spot its AI is heading for. */
+  debugMarks(): { id: string; label: string; target: { x: number; y: number } | null }[] {
+    return this.ais.map((a) => ({
+      id: a.skaterId,
+      label: a.humanControlled ? `YOU (${a.role ?? '-'})` : `${a.role ?? '-'} / ${a.behavior}`,
+      target: a.humanControlled ? null : a.lastTarget,
+    }));
+  }
+
   /** Debug overlay lines for every AI skater. */
   debugLines(state: GameState): string[] {
     void state;
-    return this.ais.flatMap((a) => a.debugLines());
+    // 3v3: one line per skater keeps the panel readable (roles and targets are drawn on the ice).
+    return this.layout === 'team3' ? this.ais.map((a) => a.debugLines()[0]) : this.ais.flatMap((a) => a.debugLines());
   }
 
   start(state: GameState): ModeEvent[] {
@@ -284,7 +295,7 @@ export class Match implements GameMode {
     else status = this.suddenDeath ? 'Sudden death: next goal wins' : `First to ${m.goalTarget}`;
     const possession: [string, string] = ['Possession', totalPossession > 0 ? `${pct(home.possession, totalPossession)} - ${pct(away.possession, totalPossession)}` : '-'];
     const stats: [string, string][] =
-      this.layout === 'team2'
+      this.layout !== 'versus'
         ? [
             ['Shots', `${home.shots} - ${away.shots}`],
             ['Passes', `${home.completions}/${home.passes} - ${away.completions}/${away.passes}`],
@@ -298,7 +309,7 @@ export class Match implements GameMode {
             ['Blocks', `${home.blocks} - ${away.blocks}`],
           ];
     return {
-      title: this.layout === 'team2' ? '2v2' : '1v1',
+      title: this.layout === 'team3' ? '3v3' : this.layout === 'team2' ? '2v2' : '1v1',
       headline: `${this.score.home} - ${this.score.away}`,
       stats,
       timeLeft: m.timeLimit > 0 && !this.suddenDeath ? Math.max(0, m.timeLimit - this.elapsed) : null,
