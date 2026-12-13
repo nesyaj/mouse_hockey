@@ -32,7 +32,7 @@ export type SimEvent =
 
 export type AttemptResult = 'goal' | 'save' | 'miss' | 'time';
 
-export type ModeId = 'practice' | 'shootout' | 'match' | 'team';
+export type ModeId = 'practice' | 'shootout' | 'match' | 'team' | 'team3';
 
 /** Events produced by game modes (rules layer) rather than physics. */
 export type ModeEvent =
@@ -49,6 +49,8 @@ export type ModeEvent =
   | { type: 'suddenDeath' }
   | { type: 'matchEnd'; winner: string; home: number; away: number }
   /** Round 3: the human now controls a different skater. */
-  | { type: 'controlSwitch'; from: string; to: string; reason: 'possession' | 'manual' };
+  | { type: 'controlSwitch'; from: string; to: string; reason: 'possession' | 'manual' }
+  /** Round 4: E pressed while carrying, but no teammate inside the pass cone (nothing happens). */
+  | { type: 'passNoTarget'; skaterId: string };
 
 export type GameEvent = SimEvent | ModeEvent;

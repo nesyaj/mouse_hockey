@@ -71,9 +71,22 @@ Treated as design input for Round 3: the second teammate should provide passing 
 
 Round 2 questions not answered in the handoff (body checks on or off, match length, clock) remain open; defaults unchanged.
 
-### Round 3 (2v2), awaiting playtest
+### Round 3 (2v2), Jaysen
 
-Build / commit: branch `round-3-2v2`
+Build / commit: `e4ea759` on `round-3-2v2`. Playtested and approved; merged to `main` through PR #2 (merge commit `860da4b`).
+
+Summary of feedback (from the Round 4 handoff):
+
+- Multiple players are fun and a meaningful improvement over 1v1.
+- The game feels somewhat chaotic.
+- The mouse tends to face the direction of skating instead of the cursor.
+- Players scramble for possession and rush the goal instead of developing plays.
+- AI teammates and opponents converge on the puck or the controlled skater, leaving poor spacing and defensive coverage.
+- Round 2's missed-shot breakaways and weak-feeling friendly goalie remain relevant.
+
+Addressed in Round 4 through cursor-facing orientation, directional passing, context-sensitive E, and distinct 3v3 team roles. No friendly-team physics advantages and no goalie rewrite.
+
+Original Round 3 questions (kept for reference):
 
 1. Does passing with **E** feel reliable? Do passes reach a moving teammate?
 2. Do interceptions feel fair (you can see the Rival in the lane)?
@@ -87,6 +100,31 @@ Build / commit: branch `round-3-2v2`
 10. Does the friendly goalie still feel like Swiss cheese in 2v2?
 11. Are 1v1, Shootout, and Free Practice unchanged?
 12. Would we voluntarily play another 2v2 match?
+
+Settings changed and why:
+
+Preferred settings (paste export JSON):
+
+Bugs or surprises:
+
+### Round 4 (3v3), awaiting playtest
+
+Build / commit: branch `round-4-3v3`
+
+1. **Facing.** Does your mouse turn to face the cursor smoothly through a full circle, standing still and while skating forward, backward, and sideways? Is it responsive enough? Ever jumpy?
+2. **Stick lag.** The body turns fast but the stick and puck swing at 4 rad/s. Does the puck lagging behind your facing feel wrong? (Try Panel > Possession > Stick swing speed 6 to 8.)
+3. **Shielding.** Can you keep the puck away from a Rival by aiming (and so holding the puck) on your far side?
+4. **Directional pass.** Does E pass to the teammate you meant? Is the highlighted ("E") teammate easy to read? Is ±60° the right cone?
+5. **No target.** When nobody is in the cone, E does nothing (a small red X). Clear, or confusing?
+6. **E on defense.** Does E as the tail-hook (when you don't have the puck) feel natural? Any accidental steals or accidental passes?
+7. **Q.** Does Q cycling through three mice feel predictable? Did you ever lose track of which mouse you control?
+8. **Spacing.** With the puck, do your two AI teammates spread out (one wide outlet, one safety behind)? Without it, does one mark a Rival and one hold the front of your net?
+9. **Swarming.** Do all three of a team ever chase the puck at once? Any corner pile-ups or mice stuck behind a net?
+10. **Breakaways.** After a turnover or a missed shot, is somebody back? Better or worse than 2v2?
+11. **Possession.** Do you have time to decide whether to carry, pass, or shoot? Does the puck ever ping-pong?
+12. **Difficulty.** Are Rivals competitive at Easy, Normal, and Hard? (Headless runs suggest Easy may be too weak in 3v3.)
+13. **Other modes.** Free Practice, Shootout, 1v1, and 2v2: do they still feel the same apart from the new facing and E controls?
+14. Would we voluntarily play another 3v3 match?
 
 Settings changed and why:
 

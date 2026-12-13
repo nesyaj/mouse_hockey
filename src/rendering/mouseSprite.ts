@@ -50,8 +50,56 @@ export function createMouseAnim(initialAngle = 0): MouseAnim {
   return { bodyAngle: initialAngle, stridePhase: 0, tailPhase: 0, turn: 0 };
 }
 
+/** Round 4: time constant of the body's turn toward the aim (seconds). Small = snappy, never instant. */
+export const FACING_TIME_CONSTANT = 0.05;
+/** Round 4: fastest the body may turn (rad/s), so a flick across the mouse still reads as a turn. */
+export const FACING_MAX_RATE = 25;
+/** Round 4: with the aim point this close to the mouse center, keep the current facing (no jitter, no NaN). */
+export const FACING_DEADZONE = 6;
+
 /**
- * Update animation from motion.
+ * Round 4: where a skater's body should face. The aim point (the cursor for the human, the commanded
+ * aim for AI), never the velocity, so a mouse can skate any direction while facing any other.
+ * Returns null when the aim sits on the mouse, meaning "hold the current facing".
+ */
+export function facingTarget(pos: Vec2, aim: Vec2): number | null {
+  const dx = aim.x - pos.x;
+  const dy = aim.y - pos.y;
+  return Math.hypot(dx, dy) < FACING_DEADZONE ? null : Math.atan2(dy, dx);
+}
+
+/**
+ * Round 4: turn `current` toward `target` the short way round: exponential approach (time constant
+ * FACING_TIME_CONSTANT) capped at FACING_MAX_RATE. Result is wrapped to (-pi, pi].
+ */
+export function turnToward(current: number, target: number | null, dt: number): number {
+  const c = wrapAngle(current);
+  if (target === null || dt <= 0) return c;
+  const delta = wrapAngle(target - c);
+  const k = 1 - Math.exp(-dt / FACING_TIME_CONSTANT);
+  const maxStep = FACING_MAX_RATE * dt;
+  const stepBy = Math.max(-maxStep, Math.min(maxStep, delta * k));
+  return wrapAngle(c + stepBy);
+}
+
+/**
+ * Round 4 skater animation: the body faces the aim (cursor-driven for the human), independent of
+ * skating direction. Stride and tail still come from speed, so skating backward or sideways reads.
+ * Presentation only: the physics body is a circle, so facing never changes collisions or shots.
+ */
+export function updateSkaterAnim(a: MouseAnim, vel: Vec2, facing: number | null, maxSpeed: number, radius: number, dt: number): void {
+  const speed = Math.hypot(vel.x, vel.y);
+  const before = a.bodyAngle;
+  a.bodyAngle = turnToward(a.bodyAngle, facing, dt);
+  const turnNow = dt > 0 ? wrapAngle(a.bodyAngle - before) / dt : 0;
+  a.turn += (turnNow - a.turn) * Math.min(1, dt * 8);
+  a.stridePhase += (speed * dt) / (radius * 2.2) * Math.PI;
+  const speedFrac = Math.min(1, speed / Math.max(1, maxSpeed));
+  a.tailPhase += dt * (3 + speedFrac * 7);
+}
+
+/**
+ * Update animation from motion (goalies; skaters used this before Round 4).
  * The body faces the direction of travel when moving and turns toward the stick when nearly still.
  */
 export function updateMouseAnim(

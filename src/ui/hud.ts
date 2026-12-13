@@ -27,6 +27,7 @@ export class Hud {
     shootout: byId('btn-shootout') as HTMLButtonElement,
     match: byId('btn-match') as HTMLButtonElement,
     team: byId('btn-team') as HTMLButtonElement,
+    team3: byId('btn-team3') as HTMLButtonElement,
     controlsTeam: byId('controls-2v2'),
     difficulty: byId('sel-difficulty') as HTMLSelectElement,
     opponent: byId('sel-opponent') as HTMLSelectElement,
@@ -50,6 +51,7 @@ export class Hud {
     this.el.shootout.addEventListener('click', blurAfter(() => cb.onMode('shootout')));
     this.el.match.addEventListener('click', blurAfter(() => cb.onMode('match')));
     this.el.team.addEventListener('click', blurAfter(() => cb.onMode('team')));
+    this.el.team3.addEventListener('click', blurAfter(() => cb.onMode('team3')));
     this.el.opponent.addEventListener('change', () => {
       const v = this.el.opponent.value;
       if (v === 'easy' || v === 'normal' || v === 'hard') cb.onOpponent(v);
@@ -68,10 +70,11 @@ export class Hud {
     this.el.shootout.classList.toggle('active', mode === 'shootout');
     this.el.match.classList.toggle('active', mode === 'match');
     this.el.team.classList.toggle('active', mode === 'team');
-    const competitive = mode === 'match' || mode === 'team';
+    this.el.team3.classList.toggle('active', mode === 'team3');
+    const competitive = mode === 'match' || mode === 'team' || mode === 'team3';
     this.el.opponentLabel.hidden = !competitive;
     this.el.controls1v1.hidden = !competitive;
-    this.el.controlsTeam.hidden = mode !== 'team';
+    this.el.controlsTeam.hidden = mode !== 'team' && mode !== 'team3';
   }
 
   setOpponent(d: Difficulty | 'custom'): void {

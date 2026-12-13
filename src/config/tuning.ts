@@ -99,6 +99,10 @@ export interface Tuning {
     maxLeadTime: number;
     aiPassBias: number;
     aiLaneClearance: number;
+    /** Round 4: half-angle of the forward cone a human pass looks for a teammate in. */
+    aimConeDegrees: number;
+    /** Round 4: farthest teammate a human pass will target. */
+    maxRange: number;
   };
   /** Round 3: team roles and spacing for AI skaters (2v2). */
   team: {
@@ -106,6 +110,10 @@ export interface Tuning {
     supportWidth: number;
     roleCommitment: number;
     roleMargin: number;
+    /** Round 4: AI teammates keep at least this far from each other when picking spots. */
+    minSpacing: number;
+    /** Round 4: how far behind the carrier the 3v3 cover skater trails when attacking. */
+    coverDepth: number;
   };
 }
 
@@ -184,12 +192,16 @@ const newInRound3 = (): Pick<Tuning, 'passing' | 'team'> => ({
     maxLeadTime: 0.35,
     aiPassBias: 0.1,
     aiLaneClearance: 40,
+    aimConeDegrees: 60,
+    maxRange: 520,
   },
   team: {
     supportDepth: 120,
     supportWidth: 150,
     roleCommitment: 0.4,
     roleMargin: 40,
+    minSpacing: 110,
+    coverDepth: 260,
   },
 });
 
@@ -407,21 +419,25 @@ export const TUNING_META: MetaTable = {
     },
   },
   passing: {
-    label: 'Passing (2v2)',
+    label: 'Passing (2v2, 3v3)',
     params: {
       passSpeed: p('Pass speed', 200, 1500, 10, 'u/s', 'Puck speed of a pass. Keep it below Catchable puck speed (700) so opponents in the lane intercept it instead of deflecting it.'),
       maxLeadTime: p('Pass lead (max)', 0, 1, 0.01, 's', "Passes aim where a moving teammate will be, up to this far ahead. 0 = aim at the teammate's current spot."),
       aiPassBias: p('AI pass eagerness', -0.5, 0.5, 0.01, '', 'Added to the value of a pass when an AI carrier compares passing with carrying or shooting. Higher passes more.'),
       aiLaneClearance: p('AI open-lane clearance', 0, 120, 1, 'u', 'How far opponents must be from the pass path (beyond what they can reach in time) for the AI to call the lane open.'),
+      aimConeDegrees: p('Pass aim cone', 10, 120, 1, '°', 'Your pass goes to the closest teammate within this many degrees either side of where you aim. Nobody inside: no pass.'),
+      maxRange: p('Pass max range', 150, 900, 10, 'u', 'Teammates farther than this are never targeted by your pass.'),
     },
   },
   team: {
-    label: 'Team AI (2v2)',
+    label: 'Team AI (2v2, 3v3)',
     params: {
       supportDepth: p('Support depth', 0, 250, 5, 'u', 'How far behind the puck carrier the support skater trails. Higher = safer against breakaways, fewer forward passing options.'),
       supportWidth: p('Support width', 60, 260, 5, 'u', 'Sideways spacing between the support skater and the carrier.'),
       roleCommitment: p('Role commitment', 0, 2, 0.05, 's', 'A teammate must be the better puck chaser for this long before roles swap. Stops flip-flopping.'),
-      roleMargin: p('Role swap margin', 0, 200, 5, 'u', 'How much closer to the puck a teammate must be before taking over the chase.'),
+      roleMargin: p('Role swap margin', 0, 200, 5, 'u', 'How much closer to the puck a teammate must be before taking over the chase (also used for swapping support and cover in 3v3).'),
+      minSpacing: p('Teammate spacing (3v3)', 40, 250, 5, 'u', 'AI teammates nudge their spots apart to stay at least this far from each other.'),
+      coverDepth: p('Cover depth (3v3)', 100, 450, 10, 'u', 'When attacking, how far behind the puck carrier the cover skater hangs back as the safety.'),
     },
   },
 };

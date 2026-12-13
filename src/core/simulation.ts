@@ -1,7 +1,7 @@
 import { copy, distance, normalizeOrZero, type Vec2 } from './vec2';
 import type { PlayerCommand } from './commands';
 import type { SimEvent } from './events';
-import type { GameState } from './state';
+import { isTeamLayout, type GameState } from './state';
 import { SKATER_NET_RESTITUTION } from '../config/rink';
 import { updateGoalie } from '../ai/goalie';
 import type { Skater } from '../entities/skater';
@@ -59,6 +59,7 @@ export function step(state: GameState, commands: Record<string, PlayerCommand>, 
       releasePuck(puck, s, dir, tuning.shooting.shotSpeed, tuning.shooting.momentumInheritance, tuning.possession.releaseCooldown);
       puck.releaseKind = 'shot';
       puck.releaseBy = s.id;
+      puck.passTargetId = null;
       events.push({ type: 'release', skaterId: s.id, pos: copy(puck.pos), speed: Math.hypot(puck.vel.x, puck.vel.y), kind: 'shot' });
     } else if (cmd.pass && puck.carrierId === s.id) {
       // Shot wins over pass on the same step (only one release per step). Same release path as a shot.
@@ -68,6 +69,7 @@ export function step(state: GameState, commands: Record<string, PlayerCommand>, 
         puck.liveShotId = 0; // a pass is not a shot: a goalie touching it is not a save
         puck.releaseKind = 'pass';
         puck.releaseBy = s.id;
+        puck.passTargetId = plan.target.id;
         events.push({ type: 'release', skaterId: s.id, pos: copy(puck.pos), speed: Math.hypot(puck.vel.x, puck.vel.y), kind: 'pass', targetId: plan.target.id });
       }
     }
@@ -105,7 +107,7 @@ export function step(state: GameState, commands: Record<string, PlayerCommand>, 
     events,
     allColliders,
     goalies.map((g) => ({ pos: g.pos, vel: g.vel, radius: gt.radius, knockSpeed: gt.knockSpeed, team: g.team })),
-    { catchMaxSpeed: ct.catchMaxSpeed, possessionProtect: ct.possessionProtect, neutralTies: state.layout === 'team2' },
+    { catchMaxSpeed: ct.catchMaxSpeed, possessionProtect: ct.possessionProtect, neutralTies: isTeamLayout(state.layout) },
   );
   resolveSteals(skaters, puck, ct, events);
 
@@ -190,5 +192,6 @@ export function goalieClearPuck(state: GameState, awayFrom?: Vec2): void {
   puck.lastCarrierTeam = null;
   puck.releaseKind = null;
   puck.releaseBy = null;
+  puck.passTargetId = null;
   goalie.coverTimer = -CLEAR_COVER_COOLDOWN;
 }

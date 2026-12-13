@@ -44,7 +44,8 @@ const refView = new RefereeView(document.getElementById('ref-bubble')!, document
 
 const match = new Match(Date.now() % 100000);
 const team = new Match(Date.now() % 100000, { layout: 'team2' });
-const modes: Record<ModeId, GameMode> = { practice: new FreePractice(), shootout: new Shootout(), match, team };
+const team3 = new Match(Date.now() % 100000, { layout: 'team3' });
+const modes: Record<ModeId, GameMode> = { practice: new FreePractice(), shootout: new Shootout(), match, team, team3 };
 let mode: GameMode = modes.practice;
 
 const debug = { enabled: new URLSearchParams(location.search).has('debug') };
@@ -116,6 +117,7 @@ function frame(now: number): void {
   renderer.resize(state);
   renderer.debug = debug.enabled;
   renderer.debugExtra = debug.enabled && mode instanceof Match ? mode.debugLines(state) : [];
+  renderer.debugMarks = debug.enabled && mode instanceof Match ? mode.debugMarks() : [];
 
   // Simulation steps. The cursor is converted to world space with the camera transform
   // of the frame currently on screen, so aim matches what the player sees.

@@ -12,9 +12,13 @@ import type { Vec2 } from './vec2';
  *  - single: one top goal, one goalie, one skater (Free Practice and Shootout, exactly as in Round 1).
  *  - versus: two goals, two goalies, one skater per team (1v1).
  *  - team2:  two goals, two goalies, two skaters per team (2v2, Round 3).
- * New layouts (3v3) slot in here without touching the simulation.
+ *  - team3:  two goals, two goalies, three skaters per team (3v3, Round 4).
  */
-export type Layout = 'single' | 'versus' | 'team2';
+export type Layout = 'single' | 'versus' | 'team2' | 'team3';
+
+/** Team layouts (two or more skaters per side). */
+export type TeamLayout = 'team2' | 'team3';
+export const isTeamLayout = (l: Layout): l is TeamLayout => l === 'team2' || l === 'team3';
 
 export const HOME_TEAM = 'beach-house';
 export const AWAY_TEAM = 'rugged-rival';
@@ -50,6 +54,13 @@ export const HOME_GOALIE_ID = 'goalie-home';
 
 /** Round 3: 2v2 skater ids. Index 0 of the home list is the human's designated starting skater. */
 export const TEAM2_IDS = { home: ['home-1', 'home-2'], away: ['away-1', 'away-2'] } as const;
+/** Round 4: 3v3 skater ids. */
+export const TEAM3_IDS = { home: ['home-1', 'home-2', 'home-3'], away: ['away-1', 'away-2', 'away-3'] } as const;
+
+/** Skater ids for a team layout, in roster order. */
+export function teamIds(layout: TeamLayout): { home: readonly string[]; away: readonly string[] } {
+  return layout === 'team3' ? TEAM3_IDS : TEAM2_IDS;
+}
 
 /** The team the human plays for. */
 export const HUMAN_TEAM = HOME_TEAM;
@@ -90,6 +101,26 @@ export function team2Slots(rink: RinkConfig): Record<'faceoff' | 'concede' | 'sc
   };
 }
 
+/**
+ * 3v3 slots for the home team (Round 4), mirrored for the away team like 2v2.
+ *  - faceoff: center on the dot line, a wing out wide, and a back skater.
+ *  - concede: carrier in its own zone with an outlet on each side.
+ *  - score:   all three wait on their own side of center ice.
+ */
+export function team3Slots(rink: RinkConfig): Record<'faceoff' | 'concede' | 'score', Vec2[]> {
+  const h = rink.height;
+  return {
+    faceoff: [{ x: 0, y: h * 0.09 }, { x: -150, y: h * 0.165 }, { x: 110, y: h * 0.235 }],
+    concede: [{ x: 0, y: h * 0.235 }, { x: -150, y: h * 0.27 }, { x: 150, y: h * 0.315 }],
+    score: [{ x: 0, y: 60 }, { x: -140, y: h * 0.11 }, { x: 140, y: h * 0.145 }],
+  };
+}
+
+/** Slot table for a team layout. */
+export function teamSlots(layout: TeamLayout, rink: RinkConfig): Record<'faceoff' | 'concede' | 'score', Vec2[]> {
+  return layout === 'team3' ? team3Slots(rink) : team2Slots(rink);
+}
+
 /** Mirror a home-team slot for the away team. */
 const awaySlot = (v: Vec2): Vec2 => ({ x: v.x, y: -v.y });
 
@@ -112,18 +143,19 @@ export function createGameState(tuning: Tuning, rink: RinkConfig = DEFAULT_RINK,
     skater.aim = { x: 0, y: top.lineY };
     skaters.push(skater);
     puckPos = start.puck;
-  } else if (layout === 'team2') {
+  } else if (isTeamLayout(layout)) {
     const bottom = buildGoal(rink, 'bottom', HOME_TEAM);
     goals.push(bottom);
     goalies.push(createGoalie(goalieHome(bottom), HOME_GOALIE_ID, HOME_TEAM, 1));
-    const slots = team2Slots(rink).faceoff;
-    TEAM2_IDS.home.forEach((id, i) => {
+    const slots = teamSlots(layout, rink).faceoff;
+    const ids = teamIds(layout);
+    ids.home.forEach((id, i) => {
       const k = createSkater(id, HOME_TEAM, slots[i]);
       k.stickAngle = -Math.PI / 2;
       k.aim = { x: k.pos.x, y: top.lineY };
       skaters.push(k);
     });
-    TEAM2_IDS.away.forEach((id, i) => {
+    ids.away.forEach((id, i) => {
       const k = createSkater(id, AWAY_TEAM, awaySlot(slots[i]));
       k.stickAngle = Math.PI / 2;
       k.aim = { x: k.pos.x, y: bottom.lineY };
@@ -214,8 +246,8 @@ export function ownGoalOf(state: GameState, team: string): GoalGeometry {
  */
 export function restartWithPossession(state: GameState, concedingTeam: string): void {
   resetPositions(state);
-  if (state.layout === 'team2') {
-    restartTeam2(state, concedingTeam);
+  if (isTeamLayout(state.layout)) {
+    restartTeam(state, state.layout, concedingTeam);
     return;
   }
   const sign = (team: string) => (ownGoalOf(state, team).facing === 1 ? -1 : 1); // -1 = top half
@@ -240,13 +272,14 @@ export function restartWithPossession(state: GameState, concedingTeam: string): 
   state.puck.prevPos = { ...state.puck.pos };
 }
 
-/** 2v2 restart: slot-based, mirrored, and never overlapping. The conceding team's first skater carries. */
-function restartTeam2(state: GameState, concedingTeam: string): void {
-  const slots = team2Slots(state.rink);
+/** 2v2 / 3v3 restart: slot-based, mirrored, and never overlapping. The conceding team's first skater carries. */
+function restartTeam(state: GameState, layout: TeamLayout, concedingTeam: string): void {
+  const slots = teamSlots(layout, state.rink);
   const index: Record<string, number> = {};
   for (const s of state.skaters) {
     const i = (index[s.team] = (index[s.team] ?? -1) + 1);
-    const base = (s.team === concedingTeam ? slots.concede : slots.score)[Math.min(i, 1)];
+    const list = s.team === concedingTeam ? slots.concede : slots.score;
+    const base = list[Math.min(i, list.length - 1)];
     const home = s.team === HOME_TEAM;
     s.pos = home ? { ...base } : awaySlot(base);
     s.prevPos = { ...s.pos };

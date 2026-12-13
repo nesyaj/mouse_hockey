@@ -2,6 +2,7 @@ import type { Controller, PlayerCommand } from './commands';
 import type { GameEvent, ModeEvent } from './events';
 import { step } from './simulation';
 import { HUMAN_TEAM, type GameState } from './state';
+import { directionalPassTarget, humanAimDirection } from '../physics/passing';
 import type { GameMode } from '../modes/mode';
 
 /**
@@ -23,6 +24,12 @@ export interface HumanInput {
   cmd: PlayerCommand;
   /** True on the step Q was pressed (edge-triggered). */
   switchPressed: boolean;
+  /**
+   * Round 4: true on the step E was pressed (edge-triggered). Resolved at the step from the
+   * controlled skater's possession: carrying = directional pass, not carrying = tail-hook steal.
+   * Optional so older callers (and tests) keep working.
+   */
+  action?: boolean;
 }
 
 /** Friendly skaters the human may control, in roster order. Never goalies or rivals. */
@@ -72,9 +79,16 @@ export function runStep(state: GameState, mode: GameMode, human: HumanInput, dt:
   const out: GameEvent[] = [];
   const sw = updateControl(state, human.switchPressed);
   let hc = human.cmd;
+  let action = human.action ?? false;
   if (sw) {
     out.push(sw);
     hc = { ...hc, shoot: false, pass: false, steal: false };
+    action = false; // never let a queued press fire from a different skater
+  }
+  if (action) {
+    const resolved = resolveAction(state, hc);
+    hc = resolved.cmd;
+    if (resolved.event) out.push(resolved.event);
   }
   const commands: Record<string, PlayerCommand> = { [state.controlledId]: mode.filterCommand(hc, state.controlledId) };
   for (const c of (mode.controllers?.() ?? []) as ObservingController[]) {
@@ -87,4 +101,31 @@ export function runStep(state: GameState, mode: GameMode, human: HumanInput, dt:
   const sim = step(state, commands, dt);
   out.push(...sim, ...mode.afterStep(state, sim, dt));
   return out;
+}
+
+/**
+ * Round 4 context-sensitive E for the controlled skater, decided at the step (approved):
+ *  - carrying the puck: a pass to the closest teammate inside the aim cone, or nothing if no one
+ *    qualifies (reported as `passNoTarget`); never a steal;
+ *  - not carrying: a tail-hook steal request (the existing spin, reach, protection, and cooldown),
+ *    except in the single-skater modes, where E does nothing (no one to steal from);
+ *  - shoot on the same step wins over the pass (the simulation already gives shots precedence).
+ * One E press produces at most one action.
+ */
+export function resolveAction(state: Readonly<GameState>, cmd: PlayerCommand): { cmd: PlayerCommand; event: ModeEvent | null } {
+  const me = state.skaters.find((s) => s.id === state.controlledId);
+  if (!me) return { cmd, event: null };
+  if (state.puck.carrierId === me.id) {
+    if (cmd.shoot) return { cmd, event: null };
+    const p = state.tuning.passing;
+    const target = directionalPassTarget(state.skaters, me, humanAimDirection(me, cmd.aim), p.aimConeDegrees, p.maxRange);
+    if (!target) return { cmd: { ...cmd, pass: false }, event: hasTeammate(state, me.team) ? { type: 'passNoTarget', skaterId: me.id } : null };
+    return { cmd: { ...cmd, pass: true, passTo: target.id }, event: null };
+  }
+  if (state.layout === 'single') return { cmd, event: null };
+  return { cmd: { ...cmd, steal: true }, event: null };
+}
+
+function hasTeammate(state: Readonly<GameState>, team: string): boolean {
+  return state.skaters.filter((s) => s.team === team).length > 1;
 }

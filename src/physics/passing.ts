@@ -67,3 +67,38 @@ export function planPass(puck: Puck, passer: Skater, skaters: Skater[], tuning: 
   const r = passRelease(puck.pos, lead, passer.vel, tuning.shooting.momentumInheritance, tuning.passing.passSpeed, fallback);
   return { ...r, target, lead };
 }
+
+/**
+ * Round 4 directional pass target for the human: the closest teammate inside a forward cone of
+ * +-`coneDegrees` around `aimDir`, no farther than `maxRange`. Exact distance ties go to the smaller
+ * angle from the aim, then roster order. Returns null when nobody qualifies (no backward or
+ * cross-ice "surprise" passes). The player picks the direction; this picks the recipient.
+ */
+export function directionalPassTarget(skaters: Skater[], passer: Skater, aimDir: Vec2, coneDegrees: number, maxRange: number): Skater | null {
+  const dir = length(aimDir) >= 1e-9 ? normalizeOrZero(aimDir) : { x: Math.cos(passer.stickAngle), y: Math.sin(passer.stickAngle) };
+  const cosLimit = Math.cos((Math.max(0, Math.min(180, coneDegrees)) * Math.PI) / 180);
+  let best: Skater | null = null;
+  let bestD = Infinity;
+  let bestCos = -Infinity;
+  for (const s of skaters) {
+    if (s.team !== passer.team || s.id === passer.id) continue;
+    const dx = s.pos.x - passer.pos.x;
+    const dy = s.pos.y - passer.pos.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 1e-9 || d > maxRange) continue;
+    const c = (dx * dir.x + dy * dir.y) / d;
+    if (c < cosLimit) continue;
+    if (d < bestD || (d === bestD && c > bestCos)) {
+      best = s;
+      bestD = d;
+      bestCos = c;
+    }
+  }
+  return best;
+}
+
+/** The aim direction a human pass uses: carrier toward the aim point, or the stick if the aim sits on the mouse. */
+export function humanAimDirection(passer: Skater, aim: Vec2): Vec2 {
+  const d = { x: aim.x - passer.pos.x, y: aim.y - passer.pos.y };
+  return length(d) >= 1 ? d : { x: Math.cos(passer.stickAngle), y: Math.sin(passer.stickAngle) };
+}

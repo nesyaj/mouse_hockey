@@ -86,6 +86,12 @@ export interface SoakReport {
   longestStall: number;
   invalid: number;
   maxOverlap: number;
+  /** Round 4: share of live time two teammates stood within 60 u of each other (per team, averaged). */
+  crowdShare?: number;
+  /** Round 4: share of live time a team's role set was not one primary plus distinct off-puck roles. */
+  roleDuplicationShare?: number;
+  /** Round 4: possession changes between teams, per live minute. */
+  possessionChangesPerMin?: number;
 }
 
 /**
@@ -93,9 +99,14 @@ export interface SoakReport {
  * matches as they end. Returns tuning evidence, not a verdict on fun.
  */
 export function soak2v2(seed: number, seconds: number, rival: Difficulty = 'normal'): SoakReport {
-  const state = teamState();
+  return soakTeam('team2', seed, seconds, rival);
+}
+
+/** Round 4: the same headless soak for 2v2 or 3v3. */
+export function soakTeam(layout: 'team2' | 'team3', seed: number, seconds: number, rival: Difficulty = 'normal'): SoakReport {
+  const state = createGameState(freshTuning(), undefined, layout);
   applyOpponentDifficulty(state.tuning, rival);
-  const m = new Match(seed, { layout: 'team2' });
+  const m = new Match(seed, { layout });
   m.start(state);
   const r: SoakReport = {
     seed, rival, seconds, goals: { home: 0, away: 0 }, shots: 0, passes: 0, completions: 0, interceptions: 0, steals: 0, turnovers: 0,
@@ -107,6 +118,8 @@ export function soak2v2(seed: number, seconds: number, rival: Difficulty = 'norm
   let doublePursuit = 0;
   let stall = 0;
   let lastCarrierTeam: string | null = null;
+  let crowd = 0;
+  let roleDup = 0;
   const pendingMiss: { team: string; t: number }[] = [];
   const teamOf = (id: string) => sk(state, id)?.team;
   for (let i = 0; i < Math.round(seconds / DT); i++) {
@@ -167,10 +180,26 @@ export function soak2v2(seed: number, seconds: number, rival: Difficulty = 'norm
     }
     for (const team of [HOME_TEAM, AWAY_TEAM]) {
       const mates = state.skaters.filter((k) => k.team === team);
-      spacingSum += distance(mates[0].pos, mates[1].pos) / 2;
-      if (mates.every((k) => distance(k.pos, state.puck.pos) < 60)) swarm += DT / 2;
+      let pairSum = 0;
+      let pairs = 0;
+      let crowded = false;
+      for (let a = 0; a < mates.length; a++)
+        for (let b = a + 1; b < mates.length; b++) {
+          const d = distance(mates[a].pos, mates[b].pos);
+          pairSum += d;
+          pairs++;
+          if (d < 60) crowded = true;
+        }
+      spacingSum += pairSum / pairs / 2;
+      if (crowded) crowd += DT / 2;
+      if (mates.filter((k) => distance(k.pos, state.puck.pos) < 60).length >= 2) swarm += DT / 2;
       const ais = m.ais.filter((a) => mates.some((k) => k.id === a.skaterId));
       if (ais.filter((a) => a.behavior === 'chase' || a.behavior === 'challenge').length > 1) doublePursuit += DT / 2;
+      const roles = ais.map((a) => a.role);
+      const primary = roles.filter((r) => r === 'carrier' || r === 'pursuer').length;
+      const off = roles.filter((r) => r !== 'carrier' && r !== 'pursuer');
+      const distinctOff = mates.length < 3 || new Set(off).size === off.length;
+      if (roles.every((r) => r !== null) && (primary !== 1 || !distinctOff)) roleDup += DT / 2;
     }
     for (const a of state.skaters) {
       if (!Number.isFinite(a.pos.x + a.pos.y + a.vel.x + a.vel.y)) r.invalid++;
@@ -183,6 +212,9 @@ export function soak2v2(seed: number, seconds: number, rival: Difficulty = 'norm
   r.meanMateSpacing = spacingSum / Math.max(1e-9, live * 120);
   r.swarmShare = swarm / Math.max(1e-9, live);
   r.doublePursuitShare = doublePursuit / Math.max(1e-9, live);
+  r.crowdShare = crowd / Math.max(1e-9, live);
+  r.roleDuplicationShare = roleDup / Math.max(1e-9, live);
+  r.possessionChangesPerMin = r.turnovers / Math.max(1e-9, live / 60);
   return r;
 }
 

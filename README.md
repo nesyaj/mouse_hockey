@@ -3,7 +3,7 @@
 
 A top-down arcade hockey game in which miniature mice compete, with complete seriousness, inside a human household.
 
-**Current milestone:** Round 3 (2v2 team hockey) implemented on branch `round-3-2v2`, awaiting playtest. Round 1 (Free Practice and Shootout) and Round 2 (Competitive 1v1) were playtested; Round 2 is merged to `main`. Round 3 adds 2v2: you and an AI teammate against two AI Rivals, with passing, automatic and manual player switching, and simple team roles.
+**Current milestone:** Round 4 (3v3 team hockey) implemented on branch `round-4-3v3`, awaiting playtest. Rounds 1 to 3 (Free Practice and Shootout, 1v1, 2v2) were playtested and are merged to `main`. Round 4 adds 3v3 (eight mice), cursor-facing 360° orientation, directional passing, a context-sensitive E key, and distinct team roles so teammates spread out and cover.
 
 ## Requirements
 
@@ -37,15 +37,15 @@ The production build must be served (for example with `npm run preview`). Openin
 | Input | Action |
 |---|---|
 | W A S D | Skate (momentum-based). You attack toward the top of the screen. |
-| Mouse movement | Aim |
+| Mouse movement | Aim and face. Your mouse turns to face the cursor whichever way it is skating. |
 | Left click | Shoot |
-| Right click or Space (Ctrl+click on a Mac trackpad) | Tail-hook steal (1v1, 2v2) |
-| E | Pass to your teammate (2v2) |
-| Q | Switch to your other mouse when your team does not have the puck (2v2) |
+| E | With the puck: pass toward where you aim (2v2, 3v3). Without the puck: tail-hook steal (1v1, 2v2, 3v3). |
+| Right click or Space (Ctrl+click on a Mac trackpad) | Tail-hook steal (1v1, 2v2, 3v3) |
+| Q | Switch to your next mouse when your team does not have the puck (2v2, 3v3) |
 
 The puck is collected automatically when you skate over a loose puck. The aim line shows where the puck will actually go, including any momentum you add by skating.
 
-Scoreboard (top-left): **Free Practice** / **Shootout** / **1v1** / **2v2** mode buttons, **Goalie** difficulty (Easy, Normal, Hard; applies to every goalie), **Rival** difficulty (1v1 and 2v2), and **Reset** (Practice) or **Restart** (Shootout, 1v1, 2v2).
+Scoreboard (top-left): **Free Practice** / **Shootout** / **1v1** / **2v2** / **3v3** mode buttons, **Goalie** difficulty (Easy, Normal, Hard; applies to every goalie), **Rival** difficulty (1v1, 2v2, 3v3), and **Reset** (Practice) or **Restart** (Shootout, 1v1, 2v2, 3v3).
 
 ## Game modes
 
@@ -57,9 +57,14 @@ Scoreboard (top-left): **Free Practice** / **Shootout** / **1v1** / **2v2** mode
   - **Body checks** are built but off by default (Panel > Contact and stealing > Body checks on).
 - **2v2.** You and an AI teammate (Beach House Mice, attacking up) against two AI Rivals, one goalie per team. Same match rules as 1v1 (first to 5, optional clock, conceding team restarts with the puck, goalie corner clears).
   - **Who you control.** The mouse with the white arrow and solid teal ring. Your teammate has a dashed teal ring.
-  - **Passing.** Press **E** while carrying the puck. It goes to your teammate, aimed a little ahead if they are moving. It is a real puck: Rivals in the lane can intercept it, and a bad pass hits the boards. While you carry, a dashed "E" ring marks your teammate.
+  - **Passing.** Aim toward a teammate and press **E** while carrying. The pass goes to the closest teammate within 60° of where you aim, a little ahead if they are moving. If nobody is in that direction, E does nothing (a small red X shows "no target"). It is a real puck: Rivals in the lane can intercept it, and a bad pass hits the boards. While you carry, a dashed "E" ring marks the teammate E would pass to right now.
+  - **E without the puck** is the tail-hook steal (same as right-click or Space).
   - **Switching.** When a teammate gets the puck (from your pass, a loose puck, or a steal), you take control of them automatically. When your team does not have the puck, press **Q** to switch to your other mouse. Q does nothing while your team has the puck.
   - **Your AI teammate** trails you as a passing option when you carry, covers the space in front of your net when you chase the puck, and chases the puck itself when it is clearly closer. It plays at Normal skill; the Rival menu sets only the Rivals.
+- **3v3.** Three skaters and a goalie per team, same match rules. You control one mouse; your two AI teammates take complementary jobs that change with play:
+  - **With the puck:** one becomes a wide outlet for a pass, the other hangs back in the middle as the safety (the first one back if you lose the puck).
+  - **Without it:** whoever is best placed chases; one teammate marks the most dangerous Rival without the puck; the other holds the front of your net.
+  - **Q** cycles through your three mice in order (only when your team does not have the puck). Passing and E work as in 2v2.
 - **Shootout.** One attempt at a time. A short "get ready" pause, then the clock runs (default 10 s, tunable). Rebounds are live. The attempt ends on a goal, a goalie cover, a miss (your shot comes back out past center ice), or time. The next attempt starts automatically. Tracks goals per attempt, shots, saves, goalie save percentage, and streaks.
 
 ## Live tuning panel
@@ -67,8 +72,8 @@ Scoreboard (top-left): **Free Practice** / **Shootout** / **1v1** / **2v2** mode
 Top right ("Physics tuning", click to expand). Changes apply immediately and **save automatically in this browser**.
 
 - **Saved configurations:** load *Playtested v1* (default) or *Original defaults*, export or apply settings as text, or forget the browser-saved settings.
-- **Folders:** Skating, Puck, Shooting, Possession, Goalie, Shootout, Camera, Visuals, Contact and stealing, Rival AI, Match (1v1, 2v2), Passing (2v2), Team AI (2v2). Hover any slider for a description.
-- **Tools:** Debug overlay (collision shapes, goalie zones and targets, what each goalie currently "sees", tail-hook reach, velocities, camera, and each AI skater's role, behavior, scores, and pass evaluation).
+- **Folders:** Skating, Puck, Shooting, Possession, Goalie, Shootout, Camera, Visuals, Contact and stealing, Rival AI, Match (1v1, 2v2), Passing (2v2, 3v3), Team AI (2v2, 3v3). Hover any slider for a description.
+- **Tools:** Debug overlay (collision shapes, goalie zones and targets, what each goalie currently "sees", tail-hook reach, velocities, camera, and each AI skater's role, behavior, scores, and pass evaluation). In 2v2 and 3v3 each mouse shows its role on the ice, with a dotted line to the spot its AI is heading for.
 
 Every parameter is documented in [docs/configuration.md](docs/configuration.md).
 
@@ -81,7 +86,7 @@ src/core/        fixed-step loop, simulation step, game state, commands, events,
 src/entities/    skater, puck, goalie data
 src/physics/     skating, puck, boards, net colliders, possession and release, passing, skater contact and stealing
 src/ai/          goalie, skater AI, team roles
-src/modes/       Free Practice, Shootout, and match rules (1v1 and 2v2)
+src/modes/       Free Practice, Shootout, and match rules (1v1, 2v2, 3v3)
 src/input/       keyboard and pointer to commands
 src/rendering/   camera, scene, mice and goalie, Ghost Mouse, effects, trail, debug overlay
 src/ui/          scoreboard, referee commentary, tuning panel
@@ -99,11 +104,12 @@ All of his lines are in [src/content/ghostMouseLines.ts](src/content/ghostMouseL
 
 - No sound.
 - Placeholder artwork drawn in code; the creative asset workstream will replace it.
-- No 3v3 yet (Round 4).
-- Team AI and passing have been tuned only in headless AI-vs-AI matches and with a scripted stand-in player. They need human playtesting.
+- Team AI, 3v3 roles, and passing have been tuned only in headless AI-vs-AI matches and with a scripted stand-in player. They need human playtesting.
+- The body turns to the cursor quickly, but the stick (and a carried puck) still swings at the playtested 4 rad/s, so the puck can trail your facing for up to about 0.8 s on a full turn. Raise Panel > Possession > Stick swing speed if that feels wrong.
+- In 3v3 headless runs, Easy Rivals score rarely, and about one in five AI passes is picked off. Both are first candidates for a balancing pass.
 - The friendly goalie is unchanged from Round 2 by design. Team play reduces breakaways but does not make the goalie better.
 - In a pile-up of three or more mice, collisions are resolved pair by pair, so the exact bounce can depend slightly on roster order (momentum is still conserved).
-- The 1v1 Rival does not route around the net for a puck pinned behind it (the 2v2 AI does). Rare, but it can stall a 1v1 until the goalie or player moves the puck.
+- The 1v1 Rival does not route around the net for a puck pinned behind it (the 2v2 AI routes one way in; the 3v3 AI routes both ways in and out). Rare, but it can stall a 1v1 until the goalie or player moves the puck.
 - The camera leans 120 u toward the top. When defending your own (bottom) net you see less ice behind you. Lower Camera > Attack bias if that bothers you.
 - Body checks are off by default and have had the least tuning.
 - Goalies are not pushed by skaters (unchanged from Round 1).
@@ -123,5 +129,7 @@ All of his lines are in [src/content/ghostMouseLines.ts](src/content/ghostMouseL
 - [Round 2 plan](docs/round-2-plan.md)
 - [Round 3 plan and status](docs/round-3-plan.md)
 - [Round 3 completion report and playtest instructions](docs/round-3-report.md)
+- [Round 4 plan and status](docs/round-4-plan.md)
+- [Round 4 completion report and playtest instructions](docs/round-4-report.md)
 - [Configuration reference](docs/configuration.md)
 - Consultant interviews (supplementary): `docs/archive/consultant-drafts/`

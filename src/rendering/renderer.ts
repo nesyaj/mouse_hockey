@@ -1,15 +1,16 @@
 import { goalieZoneWorld } from '../ai/goalie';
 import type { GameEvent } from '../core/events';
 import type { GameState } from '../core/state';
-import { HUMAN_TEAM } from '../core/state';
+import { HUMAN_TEAM, isTeamLayout } from '../core/state';
 import type { GoalGeometry } from '../physics/colliders';
 import { distance, normalizeOrZero, type Vec2 } from '../core/vec2';
 import { releaseVelocity, shotDirection } from '../physics/possession';
+import { directionalPassTarget, humanAimDirection } from '../physics/passing';
 import { stickPoint } from '../physics/skating';
 import { drawBackground } from './background';
 import { createCamera, screenToWorld, snapCamera, updateCamera, viewTransform, type Camera, type ViewTransform } from './camera';
 import { Particles, SkateMarks } from './effects';
-import { createMouseAnim, drawGhostMouse, drawMouse, TEAM_LOOKS, updateMouseAnim, type GhostMood, type MouseAnim } from './mouseSprite';
+import { createMouseAnim, drawGhostMouse, drawMouse, facingTarget, TEAM_LOOKS, updateMouseAnim, updateSkaterAnim, type GhostMood, type MouseAnim } from './mouseSprite';
 import { PuckTrail } from './puckTrail';
 import { cameraBounds } from './view';
 
@@ -38,6 +39,8 @@ export class Renderer {
   private texts: { pos: Vec2; t: number; text: string; color: string }[] = [];
   /** Round 3: recent passes, drawn as a fading dashed line from the passer toward the receiver. */
   private passLines: { from: Vec2; targetId: string; t: number }[] = [];
+  /** Round 4: when E was last pressed with no teammate in the cone (flashes the no-target mark). */
+  private noTargetAt = -Infinity;
   private goalLampAt = -Infinity;
   private goalLampIndex = 0;
   private backgroundKey = '';
@@ -51,6 +54,8 @@ export class Renderer {
   refMood: GhostMood = 'neutral';
   /** Extra debug text (for example, the opponent AI's current behavior). Set by main.ts. */
   debugExtra: string[] = [];
+  /** Round 4: per-skater role labels and AI target spots for the debug overlay. Set by main.ts. */
+  debugMarks: { id: string; label: string; target: Vec2 | null }[] = [];
 
   constructor(private canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
@@ -120,6 +125,9 @@ export class Renderer {
         case 'release':
           this.rings.push({ pos: e.pos, t: time, color: '255,255,255', size: 16 });
           if (e.kind === 'pass' && e.targetId) this.passLines.push({ from: e.pos, targetId: e.targetId, t: time });
+          break;
+        case 'passNoTarget':
+          this.noTargetAt = time;
           break;
         case 'passComplete':
           this.rings.push({ pos: e.pos, t: time, color: '120,230,190', size: 22 });
@@ -246,7 +254,8 @@ export class Renderer {
       const pos = lerp(sk.prevPos, sk.pos, alpha);
       const ax = this.animFor(sk.id, sk.stickAngle);
       const speed = Math.hypot(sk.vel.x, sk.vel.y);
-      updateMouseAnim(ax.anim, sk.vel, sk.stickAngle, tuning.skating.maxSpeed, sk.radius, frameDt);
+      // Round 4: the body faces the aim (the cursor for you), not the skating direction.
+      updateSkaterAnim(ax.anim, sk.vel, facingTarget(pos, sk.aim), tuning.skating.maxSpeed, sk.radius, frameDt);
       this.updateSquashAndSpray(ax, sk.vel, pos, sk.radius, frameDt);
       this.marks.record(sk.id, pos, ax.anim.bodyAngle, sk.radius * 0.8, time, speed);
       const blade = stickPoint({ ...sk, pos }, tuning.possession.carryDistance - puck.radius * 0.6);
@@ -266,7 +275,7 @@ export class Renderer {
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      if (isPlayer && state.layout === 'team2') drawActiveChevron(ctx, pos, sk.radius, this.clock);
+      if (isPlayer && isTeamLayout(state.layout)) drawActiveChevron(ctx, pos, sk.radius, this.clock);
       if (sk.protectTimer > 0 && puck.carrierId === sk.id) {
         // Fresh possession: a pulsing white ring shows the puck cannot be stolen yet.
         const pulse = 0.5 + 0.5 * Math.sin(this.clock * 30);
@@ -351,9 +360,29 @@ export class Renderer {
       ctx.stroke();
       ctx.setLineDash([]);
     }
-    if (state.layout !== 'team2' || state.puck.carrierId !== state.controlledId) return;
-    for (const mate of state.skaters) {
-      if (mate.team !== HUMAN_TEAM || mate.id === state.controlledId) continue;
+    if (!isTeamLayout(state.layout) || state.puck.carrierId !== state.controlledId) return;
+    // Round 4: highlight only the teammate E would pass to right now (directional target).
+    const me = state.skaters.find((k) => k.id === state.controlledId);
+    if (!me) return;
+    const p = state.tuning.passing;
+    const target = directionalPassTarget(state.skaters, me, humanAimDirection(me, me.aim), p.aimConeDegrees, p.maxRange);
+    if (!target) {
+      // Nobody in the aim cone: a faint "no target" cross just beyond the stick.
+      const a = Math.atan2(me.aim.y - me.pos.y, me.aim.x - me.pos.x);
+      const mePos = lerp(me.prevPos, me.pos, alpha);
+      const c = { x: mePos.x + Math.cos(a) * 48, y: mePos.y + Math.sin(a) * 48 };
+      const flash = time - this.noTargetAt < 0.35 ? 0.95 : 0.4;
+      ctx.strokeStyle = `rgba(255, 140, 120, ${flash})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(c.x - 5, c.y - 5);
+      ctx.lineTo(c.x + 5, c.y + 5);
+      ctx.moveTo(c.x + 5, c.y - 5);
+      ctx.lineTo(c.x - 5, c.y + 5);
+      ctx.stroke();
+      return;
+    }
+    for (const mate of [target]) {
       const pos = lerp(mate.prevPos, mate.pos, alpha);
       ctx.strokeStyle = 'rgba(150, 240, 210, 0.8)';
       ctx.lineWidth = 1.5;
@@ -503,13 +532,31 @@ export class Renderer {
     drawVector(ctx, puckPos, puck.vel, 0.12, 'rgba(220, 120, 0, 0.9)');
     ctx.restore();
 
-    // Skater ids, so debug lines can be matched to mice.
+    // Skater ids, roles, and AI target spots, drawn on the ice (Round 4), so the text panel stays short.
     for (const sk of state.skaters) {
       if (state.skaters.length < 3) break;
+      const mark = this.debugMarks.find((m) => m.id === sk.id);
       ctx.save();
       ctx.font = '9px ui-monospace, Menlo, monospace';
       ctx.fillStyle = 'rgba(255,255,255,0.9)';
-      ctx.fillText(sk.id, sk.pos.x - 14, sk.pos.y - sk.radius - 12);
+      ctx.fillText(mark ? `${sk.id} ${mark.label}` : sk.id, sk.pos.x - 14, sk.pos.y - sk.radius - 12);
+      if (mark?.target) {
+        const t = mark.target;
+        ctx.strokeStyle = sk.team === HUMAN_TEAM ? 'rgba(90, 220, 200, 0.85)' : 'rgba(240, 110, 90, 0.85)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(sk.pos.x, sk.pos.y);
+        ctx.lineTo(t.x, t.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(t.x - 5, t.y - 5);
+        ctx.lineTo(t.x + 5, t.y + 5);
+        ctx.moveTo(t.x + 5, t.y - 5);
+        ctx.lineTo(t.x - 5, t.y + 5);
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
