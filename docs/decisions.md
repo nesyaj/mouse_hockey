@@ -56,6 +56,8 @@ Status key: **Approved** (by Jaysen and Sam), **Implemented** (approved and buil
 | D-046 | Directional pass target is one shared pure helper (`directionalPassTarget`), used by the router and the renderer highlight | Implemented | Round 4. So the highlighted mouse is the one E passes to. |
 | D-047 | `TeamCoordinator` gives distinct off-puck roles for teams of 3+ and treats our own pass in flight as possession (receiver = primary) | Implemented | Round 4. `puck.passTargetId` records the intended receiver. Two-skater teams unchanged (D-043 golden). |
 | D-048 | `SkaterAI` 3v3 behaviors `safety` and `mark` appended to the behavior list; spacing nudge; two-way net routing for 3+ teams | Implemented | Round 4. Appending keeps earlier modes' random sequence identical. |
+| D-049 | Round 5 scope (set by Jaysen): a story-facing match API on top of the approved Round 4 Engine V1 baseline. Presentation and polish move to a later round | Implemented | `src/story/matchSession.ts`: `startMatch(state, settings)`, `pause()`, `resume()`, `step()`, `result()`, `onEnd()`. No DOM. Not yet called by the browser game. |
+| D-050 | `Match` accepts per-match `goalTarget`, `timeLimit`, and `rival` overrides and exposes `result()` (winner, playerWon, score, layout, decidedBy, elapsed) | Implemented | Round 5. Overrides never touch the saved tuning; leaving them out behaves exactly as before (all golden runs unchanged). Rival override uses the existing per-skater AI skill hook. |
 
 ## Gameplay
 

@@ -1,6 +1,6 @@
 import { SkaterAI } from '../ai/skater';
 import { TeamCoordinator } from '../ai/team';
-import { OPPONENT_DIFFICULTY } from '../config/tuning';
+import { OPPONENT_DIFFICULTY, type Difficulty, type Tuning } from '../config/tuning';
 import type { Controller, PlayerCommand } from '../core/commands';
 import type { ModeEvent, ModeId, SimEvent } from '../core/events';
 import { goalieClearPuck } from '../core/simulation';
@@ -28,6 +28,34 @@ const emptyTeam = (): TeamStats => ({ shots: 0, steals: 0, checks: 0, blocks: 0,
 export interface MatchOptions {
   /** 'versus' = 1v1 (default), 'team2' = 2v2, 'team3' = 3v3. */
   layout?: 'versus' | TeamLayout;
+  /**
+   * Round 5: per-match overrides (for story chapters). Each one applies to this match only and never
+   * changes the saved tuning. Leave one out to use the tuning panel's value, exactly as before.
+   */
+  /** Goals to win (whole number, at least 1). */
+  goalTarget?: number;
+  /** Seconds of live play before the clock runs out (0 = no clock). Tied at time: sudden death. */
+  timeLimit?: number;
+  /** Rival skill for this match (rival skaters only; your AI teammates stay Normal). */
+  rival?: Difficulty;
+}
+
+/** Round 5: how a finished match was decided. */
+export type DecidedBy = 'goalTarget' | 'timeLimit' | 'suddenDeath';
+
+/** Round 5: the outcome of a finished match, for story code to read. */
+export interface MatchResult {
+  /** Winning team id (HOME_TEAM = the player's Beach House Mice, AWAY_TEAM = the Rivals). */
+  winner: string;
+  /** True when the player's team won. */
+  playerWon: boolean;
+  /** Final score. `home` is the player's team. */
+  home: number;
+  away: number;
+  layout: 'versus' | TeamLayout;
+  decidedBy: DecidedBy;
+  /** Seconds of live play when the match ended. */
+  elapsed: number;
 }
 
 /**
@@ -69,12 +97,21 @@ export class Match implements GameMode {
   private clearTimer: number | null = null;
   private pendingEnd = false;
   private worstDeficit: Record<string, number> = { [HOME_TEAM]: 0, [AWAY_TEAM]: 0 };
+  /** Round 5: how the match ended (set when it ends). */
+  private decidedBy: DecidedBy | null = null;
+  /** Round 5: per-match overrides (undefined = use the tuning value). */
+  private readonly goalTargetOverride?: number;
+  private readonly timeLimitOverride?: number;
 
   constructor(aiSeed = 7, opts: MatchOptions = {}) {
     this.layout = opts.layout ?? 'versus';
+    if (opts.goalTarget !== undefined) this.goalTargetOverride = Math.max(1, Math.round(opts.goalTarget));
+    if (opts.timeLimit !== undefined) this.timeLimitOverride = Math.max(0, opts.timeLimit);
+    // Rival skill for this match only: the preset's values on top of the current AI tuning.
+    const rivalSkill = opts.rival ? (t: Tuning) => ({ ...t.ai, ...OPPONENT_DIFFICULTY[opts.rival!] }) : undefined;
     this.id = this.layout === 'team2' ? 'team' : this.layout === 'team3' ? 'team3' : 'match';
     if (this.layout === 'versus') {
-      this.ais = [new SkaterAI(RIVAL_ID, aiSeed)];
+      this.ais = [new SkaterAI(RIVAL_ID, aiSeed, rivalSkill ? { skill: rivalSkill } : {})];
     } else {
       const home = new TeamCoordinator(HOME_TEAM);
       const away = new TeamCoordinator(AWAY_TEAM);
@@ -83,9 +120,33 @@ export class Match implements GameMode {
       const ids = teamIds(this.layout);
       this.ais = [
         ...ids.home.map((id, i) => new SkaterAI(id, aiSeed + 101 + i, { team: home, skill: teammateSkill })),
-        ...ids.away.map((id, i) => new SkaterAI(id, aiSeed + i * 37, { team: away })),
+        ...ids.away.map((id, i) => new SkaterAI(id, aiSeed + i * 37, rivalSkill ? { team: away, skill: rivalSkill } : { team: away })),
       ];
     }
+  }
+
+  /** Goals to win in this match (override, else the tuning value). */
+  goalTargetFor(state: Readonly<GameState>): number {
+    return this.goalTargetOverride ?? state.tuning.match.goalTarget;
+  }
+
+  /** Clock length in this match, in seconds (override, else the tuning value; 0 = no clock). */
+  timeLimitFor(state: Readonly<GameState>): number {
+    return this.timeLimitOverride ?? state.tuning.match.timeLimit;
+  }
+
+  /** Round 5: the outcome once the match is over, otherwise null. */
+  result(): MatchResult | null {
+    if (this.phase !== 'over' || this.winner === null) return null;
+    return {
+      winner: this.winner,
+      playerWon: this.winner === HOME_TEAM,
+      home: this.score.home,
+      away: this.score.away,
+      layout: this.layout,
+      decidedBy: this.decidedBy ?? 'goalTarget',
+      elapsed: this.elapsed,
+    };
   }
 
   /** The (first) rival AI. In 1v1 this is the only AI. */
@@ -125,6 +186,7 @@ export class Match implements GameMode {
     this.clearTimer = null;
     this.pendingEnd = false;
     this.worstDeficit = { [HOME_TEAM]: 0, [AWAY_TEAM]: 0 };
+    this.decidedBy = null;
     for (const a of this.ais) {
       a.reset();
       a.reseed();
@@ -200,12 +262,14 @@ export class Match implements GameMode {
     }
 
     this.elapsed += dt;
-    if (m.timeLimit > 0 && !this.suddenDeath && this.elapsed >= m.timeLimit) {
+    const timeLimit = this.timeLimitFor(state);
+    if (timeLimit > 0 && !this.suddenDeath && this.elapsed >= timeLimit) {
       if (this.score.home === this.score.away) {
         this.suddenDeath = true;
         out.push({ type: 'suddenDeath' });
       } else {
         this.winner = this.score.home > this.score.away ? HOME_TEAM : AWAY_TEAM;
+        this.decidedBy = 'timeLimit';
         this.phase = 'over';
         out.push({ type: 'matchEnd', winner: this.winner, home: this.score.home, away: this.score.away });
       }
@@ -223,7 +287,7 @@ export class Match implements GameMode {
 
     const mine = scorer === HOME_TEAM ? this.score.home : this.score.away;
     const deficitBefore = scorer === HOME_TEAM ? before.away - before.home : before.home - before.away;
-    const target = state.tuning.match.goalTarget;
+    const target = this.goalTargetFor(state);
     const won = this.suddenDeath || mine >= target;
     // A comeback: this team was down by 2 or more at some point, and this goal ties it or takes the lead.
     const comeback = this.worstDeficit[scorer] >= 2 && (deficitBefore === 0 || deficitBefore === 1);
@@ -233,7 +297,10 @@ export class Match implements GameMode {
     this.phase = 'goal';
     this.phaseTime = state.tuning.match.goalPause;
     this.pendingEnd = won;
-    if (won) this.winner = scorer;
+    if (won) {
+      this.winner = scorer;
+      this.decidedBy = this.suddenDeath ? 'suddenDeath' : 'goalTarget';
+    }
     return [
       {
         type: 'matchGoal',
@@ -284,7 +351,6 @@ export class Match implements GameMode {
   }
 
   hud(state: GameState): HudModel {
-    const m = state.tuning.match;
     const home = this.stats[HOME_TEAM];
     const away = this.stats[AWAY_TEAM];
     const totalPossession = home.possession + away.possession;
@@ -292,7 +358,7 @@ export class Match implements GameMode {
     if (this.phase === 'over') status = `${TEAM_NAMES[this.winner ?? HOME_TEAM]} win! Press Restart.`;
     else if (this.phase === 'goal') status = `${TEAM_NAMES[this.lastScorer ?? HOME_TEAM]} score!`;
     else if (this.phase === 'ready') status = this.score.home + this.score.away === 0 ? 'Faceoff: get ready' : 'Get ready';
-    else status = this.suddenDeath ? 'Sudden death: next goal wins' : `First to ${m.goalTarget}`;
+    else status = this.suddenDeath ? 'Sudden death: next goal wins' : `First to ${this.goalTargetFor(state)}`;
     const possession: [string, string] = ['Possession', totalPossession > 0 ? `${pct(home.possession, totalPossession)} - ${pct(away.possession, totalPossession)}` : '-'];
     const stats: [string, string][] =
       this.layout !== 'versus'
@@ -312,7 +378,7 @@ export class Match implements GameMode {
       title: this.layout === 'team3' ? '3v3' : this.layout === 'team2' ? '2v2' : '1v1',
       headline: `${this.score.home} - ${this.score.away}`,
       stats,
-      timeLeft: m.timeLimit > 0 && !this.suddenDeath ? Math.max(0, m.timeLimit - this.elapsed) : null,
+      timeLeft: this.timeLimitFor(state) > 0 && !this.suddenDeath ? Math.max(0, this.timeLimitFor(state) - this.elapsed) : null,
       status,
       resetLabel: 'Restart',
       score: { ...this.score },

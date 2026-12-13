@@ -3,7 +3,7 @@
 
 A top-down arcade hockey game in which miniature mice compete, with complete seriousness, inside a human household.
 
-**Current milestone:** Round 4 (3v3 team hockey) implemented on branch `round-4-3v3`, awaiting playtest. Rounds 1 to 3 (Free Practice and Shootout, 1v1, 2v2) were playtested and are merged to `main`. Round 4 adds 3v3 (eight mice), cursor-facing 360° orientation, directional passing, a context-sensitive E key, and distinct team roles so teammates spread out and cover.
+**Current milestone:** Round 5 (story match API) on branch `round-5-story-match`. Round 4 (3v3 team hockey) was playtested and approved as the Mouse Hockey Engine V1 gameplay baseline. Round 5 lets a future story chapter start a match with chosen settings, pause and resume it, and read the winner and final score; see [docs/story-match-api.md](docs/story-match-api.md). There is no story content or story UI yet.
 
 ## Requirements
 
@@ -91,6 +91,7 @@ src/input/       keyboard and pointer to commands
 src/rendering/   camera, scene, mice and goalie, Ghost Mouse, effects, trail, debug overlay
 src/ui/          scoreboard, referee commentary, tuning panel
 src/content/     Ghost Mouse lines and team names (edit freely)
+src/story/       story-facing match API: start a configured match, pause/resume, read the result
 tests/           Vitest tests
 ```
 
@@ -131,5 +132,6 @@ All of his lines are in [src/content/ghostMouseLines.ts](src/content/ghostMouseL
 - [Round 3 completion report and playtest instructions](docs/round-3-report.md)
 - [Round 4 plan and status](docs/round-4-plan.md)
 - [Round 4 completion report and playtest instructions](docs/round-4-report.md)
+- [Story match API (Round 5)](docs/story-match-api.md)
 - [Configuration reference](docs/configuration.md)
 - Consultant interviews (supplementary): `docs/archive/consultant-drafts/`
